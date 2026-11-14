@@ -16,6 +16,7 @@ const macs = [
 const lan = [LanMac(name: 'edit-bay-2', ip: '192.168.1.20'), LanMac(name: 'stage-left', ip: '10.0.4.7')];
 
 Widget host(MacHome home) => MaterialApp(theme: Kit.theme(), home: Scaffold(body: home));
+Widget hostAny(Widget w) => MaterialApp(theme: Kit.theme(), home: Scaffold(body: w));
 
 MacHome home({List<MacEntry> list = macs, void Function(String)? onConnect, Future<String?> Function()? tailscale}) =>
     MacHome(
@@ -438,13 +439,60 @@ void main() {
 
   testWidgets('outside the building: this computer\'s Machine ID first, Tailscale as the backup', (tester) async {
     await tester.pumpWidget(host(MacHome(
-        macs: const [], tailscaleAddress: () async => null, onConnect: (_) {}, machineId: () async => '123456789', hostedOn: false)));
+        macs: const [],
+        tailscaleAddress: () async => null,
+        onConnect: (_) {},
+        machineId: () async => '123456789',
+        reachable: () async => true)));
     await tester.tap(find.text('Connect from outside the building'));
     await tester.pumpAndSettle();
     expect(find.text('123 456 789'), findsOneWidget);
-    expect(find.textContaining('password made in Settings'), findsOneWidget);
+    expect(find.textContaining('With no password set, someone here clicks Allow'), findsOneWidget);
     expect(find.text('Or use Tailscale'), findsOneWidget);
     expect(machineIdGroups('1234567890'), '1 234 567 890');
+  });
+
+  // 1.8.1: never a Machine ID that can't work right now (a service that's down, or not on the servers).
+  testWidgets('outside the building: no Machine ID while this computer can\'t be reached', (tester) async {
+    await tester.pumpWidget(host(MacHome(
+        macs: const [],
+        tailscaleAddress: () async => null,
+        onConnect: (_) {},
+        machineId: () async => '123456789',
+        reachable: () async => false)));
+    await tester.tap(find.text('Connect from outside the building'));
+    await tester.pumpAndSettle();
+    expect(find.text('123 456 789'), findsNothing);
+    expect(find.text(machineIdOfflineWords(KitWords.one)), findsOneWidget);
+    expect(find.text('Or use Tailscale'), findsOneWidget);
+  });
+
+  testWidgets('the background service down: one Start it button, and it goes once it runs', (tester) async {
+    var starts = 0;
+    await tester.pumpWidget(hostAny(ServiceDownNotice(isDown: () async => true, start: () async {
+      starts++;
+      return true;
+    })));
+    await tester.pump();
+    expect(find.text(serviceCopy['down']!), findsOneWidget);
+    await tester.tap(find.byKey(ServiceDownNotice.startKey));
+    await tester.pump();
+    await tester.pump();
+    expect(starts, 1);
+    expect(find.text(serviceCopy['down']!), findsNothing);
+  });
+
+  testWidgets('the background service: says so when Start it didn\'t work, and shows nothing when it runs', (tester) async {
+    await tester.pumpWidget(hostAny(ServiceDownNotice(isDown: () async => true, start: () async => false)));
+    await tester.pump();
+    await tester.tap(find.byKey(ServiceDownNotice.startKey));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text(serviceCopy['failed']!), findsOneWidget);
+    expect(find.byKey(ServiceDownNotice.startKey), findsOneWidget, reason: 'it can be tried again');
+    await tester.pumpWidget(hostAny(ServiceDownNotice(key: const ValueKey('up'), isDown: () async => false, start: () async => true)));
+    await tester.pump();
+    expect(find.text(serviceCopy['down']!), findsNothing);
   });
 
   testWidgets('a Machine ID conflict on the servers is said in plain words', (tester) async {

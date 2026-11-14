@@ -87,10 +87,11 @@ class MacHome extends StatefulWidget {
   final List<Widget> notices;
 
   /// 1.8 (ADR 0005, ticket 07): this computer's Machine ID, what another computer types to reach it
-  /// through the Hosted servers from anywhere; null or empty hides it. [hostedOn]: it has a
-  /// password made in Settings, so the Hosted servers know it (ticket 09).
+  /// through the Hosted servers from anywhere; null or empty hides it. [reachable] (1.8.1): its
+  /// background service runs and the Hosted servers have it right now. Until then the ID isn't
+  /// shown, so nobody reads one out that can't work.
   final Future<String> Function()? machineId;
-  final bool hostedOn;
+  final Future<bool> Function()? reachable;
 
   const MacHome({
     super.key,
@@ -102,7 +103,7 @@ class MacHome extends StatefulWidget {
     this.lan = const [],
     this.discover,
     this.machineId,
-    this.hostedOn = false,
+    this.reachable,
   });
 
   @override
@@ -252,7 +253,7 @@ class _MacHomeState extends State<MacHome> {
                 context: context,
                 isScrollControlled: true,
                 builder: (_) => OutsideBuildingSheet(
-                    tailscaleAddress: widget.tailscaleAddress, machineId: widget.machineId, hostedOn: widget.hostedOn),
+                    tailscaleAddress: widget.tailscaleAddress, machineId: widget.machineId, reachable: widget.reachable),
               ),
             ),
           ),
@@ -286,6 +287,84 @@ class MachineIdConflictNotice extends StatelessWidget {
       );
 }
 
+/// 1.8.1: the Machine ID sheet while the Hosted servers don't have this computer right now.
+String machineIdOfflineWords(String one) =>
+    "Other computers can't reach this $one by its Machine ID right now. Check that it's online and that "
+    "Boring Remote's background service is running.";
+
+/// 1.8.1: what Home says while the background service that serves sessions isn't running.
+const serviceCopy = <String, String>{
+  'down': "Boring Remote's background service isn't running, so other computers can't reach this one.",
+  'start': 'Start it',
+  'starting': 'Starting… macOS asks for your password.',
+  'failed': "That didn't work. Quit Boring Remote, drag it from the download into Applications again, "
+      'open it, then click Start it.',
+};
+
+/// 1.8.1: Home's notice while the background service is down. [isDown] is checked when it shows;
+/// [start] runs the admin repair (one macOS password prompt) and says whether it came up.
+/// Bridge-free.
+class ServiceDownNotice extends StatefulWidget {
+  static const startKey = Key('service-start');
+  final Future<bool> Function() isDown;
+  final Future<bool> Function() start;
+  const ServiceDownNotice({super.key, required this.isDown, required this.start});
+
+  @override
+  State<ServiceDownNotice> createState() => _ServiceDownNoticeState();
+}
+
+class _ServiceDownNoticeState extends State<ServiceDownNotice> {
+  bool _down = false, _busy = false, _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.isDown().then((d) {
+      if (mounted) setState(() => _down = d);
+    }).catchError((_) {});
+  }
+
+  Future<void> _start() async {
+    setState(() {
+      _busy = true;
+      _failed = false;
+    });
+    final up = await widget.start().catchError((_) => false);
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _down = !up;
+      _failed = !up;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_down) return const SizedBox.shrink();
+    final t = Theme.of(context).textTheme;
+    final w = serviceCopy;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: Kit.s4),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Icon(Icons.warning_amber_rounded, color: Kit.muted),
+        const SizedBox(width: Kit.s2),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(w['down']!),
+            const SizedBox(height: Kit.s2),
+            if (_busy)
+              Text(w['starting']!, style: t.bodySmall)
+            else
+              FilledButton(key: ServiceDownNotice.startKey, onPressed: _start, child: Text(w['start']!)),
+            if (_failed) ...[const SizedBox(height: Kit.s2), Text(w['failed']!, style: t.bodySmall)],
+          ]),
+        ),
+      ]),
+    );
+  }
+}
+
 /// 1.8: a Machine ID shown in groups of three, as people read it out.
 String machineIdGroups(String id) {
   final b = StringBuffer();
@@ -299,10 +378,11 @@ String machineIdGroups(String id) {
 class OutsideBuildingSheet extends StatefulWidget {
   final Future<String?> Function() tailscaleAddress;
 
-  /// 1.8: this computer's Machine ID (the Hosted servers' way in); null or empty hides it.
+  /// 1.8: this computer's Machine ID (the Hosted servers' way in); null or empty hides it. 1.8.1:
+  /// shown only once [reachable] says the Hosted servers have it now.
   final Future<String> Function()? machineId;
-  final bool hostedOn;
-  const OutsideBuildingSheet({super.key, required this.tailscaleAddress, this.machineId, this.hostedOn = false});
+  final Future<bool> Function()? reachable;
+  const OutsideBuildingSheet({super.key, required this.tailscaleAddress, this.machineId, this.reachable});
 
   @override
   State<OutsideBuildingSheet> createState() => _OutsideBuildingSheetState();
@@ -312,6 +392,7 @@ class _OutsideBuildingSheetState extends State<OutsideBuildingSheet> {
   late Future<String?> _address = widget.tailscaleAddress();
   bool _copied = false, _idCopied = false;
   String _id = '';
+  bool? _reachable;
 
   @override
   void initState() {
@@ -319,12 +400,27 @@ class _OutsideBuildingSheetState extends State<OutsideBuildingSheet> {
     widget.machineId?.call().then((id) {
       if (mounted) setState(() => _id = id);
     });
+    (widget.reachable?.call() ?? Future.value(false)).then((up) {
+      if (mounted) setState(() => _reachable = up);
+    }).catchError((_) {
+      if (mounted) setState(() => _reachable = false);
+    });
   }
 
-  /// 1.8: the Machine ID first; Tailscale is the backup path below it.
+  /// 1.8: the Machine ID first; Tailscale is the backup path below it. 1.8.1: only while the
+  /// Hosted servers have this computer; otherwise it says why the ID won't work yet.
   List<Widget> _machineId(TextTheme t, String one) {
     final id = _id;
-    if (id.isEmpty) return const [];
+    if (id.isEmpty || widget.machineId == null) return const [];
+    if (_reachable == null) return [Text('Checking…', style: t.bodySmall), const SizedBox(height: Kit.s5)];
+    if (_reachable == false) {
+      return [
+        Text(machineIdOfflineWords(one)),
+        const SizedBox(height: Kit.s5),
+        Text('Or use Tailscale', style: t.titleMedium),
+        const SizedBox(height: Kit.s3),
+      ];
+    }
     return [
       Text('From anywhere, type this $one\'s Machine ID on the other computer:'),
       const SizedBox(height: Kit.s3),
@@ -340,11 +436,8 @@ class _OutsideBuildingSheetState extends State<OutsideBuildingSheet> {
         ),
       ]),
       const SizedBox(height: Kit.s3),
-      if (!widget.hostedOn)
-        Text('It works once this $one has a password made in Settings.', style: t.bodySmall)
-      else
-        Text('The other computer also needs this $one\'s password, and someone here clicks Allow the first time.',
-            style: t.bodySmall),
+      Text('The other computer also needs this $one\'s password. With no password set, someone here clicks Allow.',
+          style: t.bodySmall),
       const SizedBox(height: Kit.s5),
       Text('Or use Tailscale', style: t.titleMedium),
       const SizedBox(height: Kit.s3),

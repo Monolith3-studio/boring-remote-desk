@@ -29,8 +29,8 @@ SetupFlow flow({
   Future<bool> Function()? canBeReached,
   Future<void> Function()? allowReach,
   bool passwordSet = false,
-  bool? passwordGenerated,
   Future<String> Function()? generatePassword,
+  Future<String> Function(String)? setPassword,
   bool passwordOnly = false,
   int startStep = 0,
   void Function(int)? onStep,
@@ -53,8 +53,8 @@ SetupFlow flow({
       canBeReached: canBeReached ?? () async => false,
       allowReach: allowReach ?? () async {},
       passwordSet: passwordSet,
-      passwordGenerated: passwordGenerated ?? passwordSet,
       generatePassword: generatePassword ?? () async => kMade,
+      setPassword: setPassword ?? (_) async => '',
       passwordOnly: passwordOnly,
       startStep: startStep,
       onStep: onStep ?? (_) {},
@@ -167,6 +167,7 @@ void main() {
           allowReach: () async {},
           passwordSet: false,
           generatePassword: () async => kMade,
+          setPassword: (_) async => '',
           onStep: steps.add,
           onDone: () {},
           welcome: false,
@@ -346,8 +347,8 @@ void main() {
     });
   });
 
-  group('screen 3: Unattended Password (made here, 1.8 ticket 05)', () {
-    testWidgets('Make a password shows it once; Finish comes after "I\'ve saved it"', (tester) async {
+  group('screen 3: Unattended Password (typed or made here, 1.8.1 decision 2)', () {
+    testWidgets('Generate one shows it once; Finish comes after "I\'ve saved it"', (tester) async {
       var made = 0, done = 0;
       await tester.pumpWidget(host(flow(
           startStep: 2,
@@ -357,9 +358,9 @@ void main() {
           },
           onDone: () => done++)));
       expect(find.text('Step 3 of 3'), findsOneWidget);
-      expect(find.byType(TextField), findsNothing, reason: 'nothing to type: Boring Remote makes it');
+      expect(find.byKey(UnattendedPasswordPanel.typedKey), findsOneWidget, reason: 'or type your own');
       expect(find.text(setupCopy['done']!), findsNothing);
-      await tapText(tester, passwordCopy['make']!);
+      await tapText(tester, passwordCopy['generate']!);
       await tester.pump();
       expect(made, 1);
       expect(find.text(kMade), findsOneWidget);
@@ -374,7 +375,7 @@ void main() {
 
     testWidgets('a refusal says so, shows no password and does not finish', (tester) async {
       await tester.pumpWidget(host(flow(startStep: 2, generatePassword: () async => '')));
-      await tapText(tester, passwordCopy['make']!);
+      await tapText(tester, passwordCopy['generate']!);
       await tester.pump();
       expect(find.text(passwordCopy['failed']!), findsOneWidget);
       expect(find.text(setupCopy['done']!), findsNothing);
@@ -392,43 +393,50 @@ void main() {
       expect(done, 1);
     });
 
-    testWidgets('opened again with a password made here: Finish needs nothing', (tester) async {
+    testWidgets('opened again with a password set (made here or typed): Finish needs nothing', (tester) async {
+      // 1.8.1 decision 2 (rewritten from 1.8.0's "a password typed in 1.7: asks for one made here"):
+      // a typed password counts the same, so Setup no longer asks to replace it.
       var done = 0;
       await tester.pumpWidget(host(flow(startStep: 2, passwordSet: true, onDone: () => done++)));
-      expect(find.text(passwordCopy['typed']!), findsNothing);
-      expect(find.text(passwordCopy['remake']!), findsOneWidget);
+      expect(find.text(passwordCopy['change']!), findsOneWidget);
       await tapText(tester, setupCopy['done']!);
       expect(done, 1);
     });
 
-    testWidgets('a password typed in 1.7: asks for one made here, and Replace asks first', (tester) async {
+    testWidgets('a typed password: the service takes it and Finish follows; Replace asks first', (tester) async {
+      final typed = <String>[];
       var made = 0;
       await tester.pumpWidget(host(flow(
           startStep: 2,
           passwordSet: true,
-          passwordGenerated: false,
+          setPassword: (p) async {
+            typed.add(p);
+            return '';
+          },
           generatePassword: () async {
             made++;
             return kMade;
           })));
-      expect(find.text(passwordCopy['typed']!), findsOneWidget);
-      expect(find.text(setupCopy['done']!), findsNothing, reason: 'a typed password keeps Hosted off');
-      await tapText(tester, passwordCopy['remake']!);
+      await tapText(tester, passwordCopy['change']!);
       await tester.pump();
       expect(find.text(passwordCopy['confirm.title']!), findsOneWidget);
-      expect(made, 0, reason: 'nothing replaced before Replace');
       await tapText(tester, passwordCopy['confirm.cancel']!);
       await tester.pump();
-      expect(made, 0);
-      await tapText(tester, passwordCopy['remake']!);
+      expect(made, 0, reason: 'nothing replaced before Replace');
+      expect(typed, isEmpty);
+      await tapText(tester, passwordCopy['change']!);
       await tester.pump();
       await tapText(tester, passwordCopy['confirm.replace']!);
       await tester.pump();
-      expect(made, 1);
-      expect(find.text(kMade), findsOneWidget);
+      await tester.enterText(find.byKey(UnattendedPasswordPanel.typedKey), 'church-sound-booth-7');
+      await tapText(tester, passwordCopy['save']!);
+      await tester.pump();
+      expect(typed, ['church-sound-booth-7']);
+      expect(made, 0);
+      expect(find.text(passwordCopy['saved']!), findsOneWidget);
     });
 
-    testWidgets('1.8 first launch on a computer set up before: the password step alone, with Later', (tester) async {
+    testWidgets('the password step alone, with Later (nothing opens it in 1.8.1)', (tester) async {
       var done = 0;
       await tester.pumpWidget(host(flow(passwordOnly: true, welcome: true, ready: true, onDone: () => done++)));
       expect(find.text(setupCopy['later.title']!), findsOneWidget);
@@ -599,10 +607,11 @@ void main() {
     });
   });
 
-  testWidgets('screen 3 offers to make the password in plain words', (tester) async {
+  testWidgets('screen 3 offers to type a password or Generate one, in plain words', (tester) async {
     await tester.pumpWidget(host(flow(startStep: 2)));
     expect(find.byKey(UnattendedPasswordPanel.makeKey), findsOneWidget);
-    expect(find.text(passwordCopy['make']!), findsOneWidget);
+    expect(find.text(passwordCopy['generate']!), findsOneWidget);
+    expect(find.text(passwordCopy['choose']!), findsOneWidget);
   });
 
   test('no jargon in what the buyer reads', () {

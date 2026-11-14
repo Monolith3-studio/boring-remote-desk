@@ -395,6 +395,38 @@ class InstallUpdate(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn(f"launchctl [bootout] [system/{daemon_label()}]", self.args("launchctl"))
 
+    # --- 1.8.1: --repair, Home's "Start it" for a background service that isn't running -------------
+    def test_repair_locks_unquarantines_rewrites_and_restarts_both_jobs(self):
+        self.stub("launchctl", '[ "$1" = print ] && printf "x = {\\n\\tstate = running\\n}\\n"\nexit 0\n')
+        r = self.run_script("--repair")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("background service running", r.stdout)
+        self.assertEqual(self.marker(self.app), "old", "the installed app stays; only its jobs are redone")
+        self.assertIn(f"xattr [-dr] [com.apple.quarantine] [{self.app}]", self.args("xattr"))
+        self.assertIn("service --write-plists", self.log.read_text())
+        self.assert_new_plists()
+        args = self.args("launchctl")
+        out = f"launchctl [bootout] [system/{daemon_label()}]"
+        boot = f"launchctl [bootstrap] [system] [{self.plists()[0]}]"
+        self.assertLess(args.index(out), args.index(boot))
+        log = self.log.read_text().splitlines()
+        self.assertLess(log.index(next(l for l in log if l.startswith("chown "))), log.index("service --write-plists"),
+                        "root runs the bundle's service only once the bundle is root's")
+        if not console_is_root():
+            uid = console_uid()
+            self.assertLess(args.index(boot), args.index(f"launchctl [bootstrap] [gui/{uid}] [{self.plists()[1]}]"))
+
+    def test_repair_says_so_when_a_job_stays_down(self):
+        r = self.run_script("--repair")  # stub print: never running
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("did not come up", r.stderr)
+
+    def test_repair_without_an_installed_app_changes_nothing(self):
+        shutil.rmtree(self.app)
+        r = self.run_script("--repair")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(self.calls("launchctl"), [])
+
     def test_package_with_the_new_bundle_name_installs_too(self):
         r = self.run_script(self.package(name=BUNDLE), GOOD_SIG, "1.6.0")
         self.assertEqual(r.returncode, 0, r.stderr)

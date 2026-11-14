@@ -23,12 +23,13 @@ class SimpleSettings extends StatefulWidget {
   final String macName;
   final Future<void> Function(String name) onRename;
 
-  /// The Unattended Password (1.8 ticket 05): Boring Remote makes it (kit/password.dart). Set now,
-  /// made here (Hosted access on), the service's generator, and Replace's "remove every Trusted
-  /// Controller" (null hides it). A blank or default password never ships (ADR 0002).
+  /// The Unattended Password (1.8 ticket 05, 1.8.1 decision 2): typed here or made by Boring Remote
+  /// (kit/password.dart). Set now, the service's generator, its typed-password setter ('' when it
+  /// took it, else what to say), and Replace's "remove every Trusted Controller" (null hides it).
+  /// A blank or default password never ships (ADR 0002).
   final bool passwordSet;
-  final bool passwordGenerated;
   final Future<String> Function() generatePassword;
+  final Future<String> Function(String password) setPassword;
   final Future<void> Function()? removeTrusted;
 
   /// Other computers can get in: the service runs (v1.7 t17: its own switch, never tied to login).
@@ -65,8 +66,8 @@ class SimpleSettings extends StatefulWidget {
     required this.macName,
     required this.onRename,
     required this.passwordSet,
-    this.passwordGenerated = false,
     required this.generatePassword,
+    required this.setPassword,
     this.removeTrusted,
     required this.remoteAccess,
     required this.onRemoteAccess,
@@ -119,8 +120,8 @@ class _SimpleSettingsState extends State<SimpleSettings> {
         const SizedBox(height: Kit.s2),
         UnattendedPasswordPanel(
           passwordSet: isSet,
-          generated: _savedPassword == true || widget.passwordGenerated,
           generate: widget.generatePassword,
+          setTyped: widget.setPassword,
           removeTrusted: widget.removeTrusted,
           onSaved: () => setState(() => _savedPassword = true),
         ),

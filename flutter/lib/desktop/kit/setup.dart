@@ -116,18 +116,15 @@ const setupCopy = <String, String>{
   'reach.failed': "That didn't work. Click Allow again, then click “Yes” when Windows asks.",
   'reach.skip.why': "If you skip, your other computers may not be able to reach this one. "
       'You can finish this later in Settings.',
-  // Screen 3 (1.8: Boring Remote makes the password, kit/password.dart)
-  'password.title': 'Make a password for when no one is here',
-  'password.body': 'Your other computers use it to get in when no one is at this one. '
-      'Boring Remote makes it for you, long enough that nobody can guess it.',
-  // 1.8 first launch on a computer set up before (ticket 09): the password step alone
-  'later.title': 'Make a new password',
-  'later.body': 'Boring Remote can now reach this computer from anywhere by its Machine ID, not just on this '
-      'network or over Tailscale. That needs a password made here. This network and Tailscale keep working '
-      'until you make one.',
+  // Screen 3 (1.8.1: type your own or Boring Remote makes one, kit/password.dart)
+  'password.title': 'Set a password for when no one is here',
+  'password.body': 'Your other computers use it to get in when no one is at this one.',
+  // The password step alone (1.8.0 ticket 09; nothing opens it in 1.8.1)
+  'later.title': 'Set a password',
+  'later.body': 'Your other computers can reach this one from anywhere by its Machine ID. With a password, '
+      'they get in when no one is here. Without one, someone here clicks Allow each time.',
   'later': 'Later',
-  'later.why': 'Until you make one, your other computers reach this one only on this network or over Tailscale. '
-      'Boring Remote asks again next time it opens.',
+  'later.why': 'Until you set one, someone has to be at this computer to click Allow each time.',
   'password.skip.why': 'If you skip, someone has to be at this Mac to click Allow every time. '
       'You can set it later in Settings.',
   'password.skip.why@windows': 'If you skip, someone has to be at this computer to click Allow every time. '
@@ -214,14 +211,17 @@ class SetupFlow extends StatefulWidget {
   final Future<bool> Function() canBeReached;
   final Future<void> Function() allowReach;
 
-  /// A password is set now (made here, or typed in 1.7), and whether it was made here (1.8).
+  /// A password is set now (made here or typed; 1.8.1: both count the same).
   final bool passwordSet;
-  final bool passwordGenerated;
 
   /// Asks the service to make and set a new Unattended Password; returns it once, '' if refused.
   final Future<String> Function() generatePassword;
 
-  /// 1.8 first launch on a computer set up before (ticket 09): the password step alone, with Later.
+  /// Sets a typed Unattended Password: '' once the service took it, else what to tell the person.
+  final Future<String> Function(String password) setPassword;
+
+  /// The password step alone, with Later (1.8.0 ticket 09; nothing opens it in 1.8.1, where every
+  /// computer is on the Hosted servers from first launch).
   final bool passwordOnly;
 
   final int startStep;
@@ -249,8 +249,8 @@ class SetupFlow extends StatefulWidget {
     required this.canBeReached,
     required this.allowReach,
     required this.passwordSet,
-    this.passwordGenerated = false,
     required this.generatePassword,
+    required this.setPassword,
     this.passwordOnly = false,
     this.startStep = 0,
     required this.onStep,
@@ -722,7 +722,7 @@ class _SetupFlowState extends State<SetupFlow> {
   }
 
   Widget _passwordScreen(TextTheme t) {
-    final isSet = _saved || widget.passwordSet && widget.passwordGenerated;
+    final isSet = _saved || widget.passwordSet;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -730,8 +730,8 @@ class _SetupFlowState extends State<SetupFlow> {
         const SizedBox(height: Kit.s4),
         UnattendedPasswordPanel(
           passwordSet: widget.passwordSet,
-          generated: widget.passwordGenerated,
           generate: widget.generatePassword,
+          setTyped: widget.setPassword,
           copyText: widget.copyText,
           onSaved: () => setState(() => _saved = true),
         ),

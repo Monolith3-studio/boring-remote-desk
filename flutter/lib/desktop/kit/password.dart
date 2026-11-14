@@ -6,16 +6,20 @@ import 'package:flutter/services.dart';
 import 'kit.dart';
 
 /// Server option: "Y" while this computer's Unattended Password is one Boring Remote made
-/// (src/password_lock.rs GENERATED_OPTION). Only then does it register with the Hosted servers,
-/// so a Machine ID reaches it (1.8 ticket 09).
+/// (src/password_lock.rs GENERATED_OPTION). 1.8.1: a record only. A typed password counts the
+/// same, and every computer is on the Hosted servers from first launch.
 const kBoringPasswordGenerated = 'boring-password-generated';
 
 /// Every word the password panel shows, in one place, for review (humanizer).
 const passwordCopy = <String, String>{
-  'make': 'Make a password',
-  'remake': 'Make a new password',
-  'typed': 'This computer has a password you typed in an older version. Make a new one here '
-      'so your other computers can reach it from anywhere, not just on this network or over Tailscale.',
+  'choose': 'Type your own or Generate one.',
+  'typed.label': 'Password',
+  'typed.hint': 'At least 12 characters, with a letter and a number',
+  'show': 'Show',
+  'hide': 'Hide',
+  'save': 'Save',
+  'generate': 'Generate one',
+  'change': 'Change password',
   'confirm.title': 'Replace the password?',
   'confirm.body': 'Every computer that saved the old one will need the new one.',
   'confirm.trusted': 'Also remove every Trusted Controller',
@@ -31,26 +35,33 @@ const passwordCopy = <String, String>{
       'try again after they disconnect.',
 };
 
-/// The Unattended Password (1.8 ticket 05): Boring Remote makes it (16+ characters from the OS's
-/// random source), shows it here once with Copy, and keeps only its salted hash, so nobody can read
-/// it back later. Replacing one asks first, and can remove every Trusted Controller with it.
+/// The Unattended Password (1.8 ticket 05, 1.8.1 owner decision 2): type your own, or Boring Remote
+/// makes one (20 characters from the OS's random source) and shows it here once with Copy. Either
+/// way the service keeps only its salted hash, so nobody can read it back later. A typed one has to
+/// pass the service's rules (12+ characters, a letter and a digit, not trivially weak, not the
+/// Machine ID); [setTyped] returns what to tell the person when it doesn't. Replacing one asks
+/// first, and can remove every Trusted Controller with it.
 /// Bridge-free: [generate] asks the service to set a new one and returns it, or '' if it said no.
 class UnattendedPasswordPanel extends StatefulWidget {
+  /// "Generate one".
   static const makeKey = Key('password-make');
   static const shownKey = Key('password-shown');
+  static const typedKey = Key('password-typed');
+  static const saveKey = Key('password-save');
+  static const changeKey = Key('password-change');
 
-  /// A password is set now (made here, or typed in 1.7).
+  /// A password is set now (made here or typed).
   final bool passwordSet;
 
-  /// The one set now was made here (Hosted access is on).
-  final bool generated;
-
   final Future<String> Function() generate;
+
+  /// Sets a typed password: '' once the service took it, otherwise what to tell the person.
+  final Future<String> Function(String password) setTyped;
 
   /// Replace's "Also remove every Trusted Controller"; null hides the choice.
   final Future<void> Function()? removeTrusted;
 
-  /// After "I've saved it".
+  /// After "I've saved it", or a typed password the service took.
   final VoidCallback? onSaved;
 
   final Future<void> Function(String text) copyText;
@@ -59,8 +70,8 @@ class UnattendedPasswordPanel extends StatefulWidget {
   const UnattendedPasswordPanel({
     super.key,
     required this.passwordSet,
-    required this.generated,
     required this.generate,
+    required this.setTyped,
     this.removeTrusted,
     this.onSaved,
     this.copyText = _copy,
@@ -74,46 +85,83 @@ class UnattendedPasswordPanel extends StatefulWidget {
   State<UnattendedPasswordPanel> createState() => _UnattendedPasswordPanelState();
 }
 
-enum _Step { idle, confirm, shown, saved }
+enum _Step { idle, confirm, choose, shown, saved }
 
 class _UnattendedPasswordPanelState extends State<UnattendedPasswordPanel> {
-  _Step _step = _Step.idle;
+  late _Step _step = widget.passwordSet ? _Step.idle : _Step.choose;
   String _password = '';
-  bool _removeTrusted = false, _copied = false, _busy = false;
+  bool _removeTrusted = false, _copied = false, _busy = false, _visible = false;
   String? _error;
   Timer? _clear;
+  final _typed = TextEditingController();
+
+  @override
+  void didUpdateWidget(UnattendedPasswordPanel old) {
+    super.didUpdateWidget(old);
+    // A password set or removed elsewhere: the resting view follows it (never mid-choice or mid-show).
+    if (old.passwordSet != widget.passwordSet && (_step == _Step.idle || _step == _Step.choose) && !_busy) {
+      _step = widget.passwordSet ? _Step.idle : _Step.choose;
+    }
+  }
 
   @override
   void dispose() {
     _clear?.cancel();
+    _typed.dispose();
     super.dispose();
   }
 
-  bool get _set => widget.passwordSet || _step == _Step.saved;
+  void _start() => setState(() {
+        _busy = true;
+        _error = null;
+      });
+
+  Future<void> _afterSet() async {
+    if (_removeTrusted) await widget.removeTrusted?.call();
+  }
 
   Future<void> _make() async {
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
+    _start();
     final pass = await widget.generate();
     if (!mounted) return;
     if (pass.isEmpty) {
       setState(() {
         _busy = false;
-        _step = _Step.idle;
         _error = passwordCopy['failed'];
       });
       return;
     }
-    if (_removeTrusted) await widget.removeTrusted?.call();
+    await _afterSet();
     if (!mounted) return;
+    _typed.clear();
     setState(() {
       _busy = false;
       _password = pass;
       _copied = false;
       _step = _Step.shown;
     });
+  }
+
+  Future<void> _save() async {
+    final pass = _typed.text;
+    _start();
+    final why = await widget.setTyped(pass);
+    if (!mounted) return;
+    if (why.isNotEmpty) {
+      setState(() {
+        _busy = false;
+        _error = why;
+      });
+      return;
+    }
+    await _afterSet();
+    if (!mounted) return;
+    _typed.clear();
+    setState(() {
+      _busy = false;
+      _step = _Step.saved;
+    });
+    widget.onSaved?.call();
   }
 
   /// Copies it, then empties the clipboard after a minute if it still holds it.
@@ -127,11 +175,47 @@ class _UnattendedPasswordPanelState extends State<UnattendedPasswordPanel> {
     });
   }
 
+  Widget _choose(TextTheme t) {
+    final w = passwordCopy;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(w['choose']!),
+      const SizedBox(height: Kit.s3),
+      TextField(
+        key: UnattendedPasswordPanel.typedKey,
+        controller: _typed,
+        obscureText: !_visible,
+        enableSuggestions: false,
+        autocorrect: false,
+        onSubmitted: (_) {
+          if (!_busy) _save();
+        },
+        decoration: InputDecoration(
+          labelText: w['typed.label'],
+          helperText: w['typed.hint'],
+          suffixIcon: IconButton(
+            tooltip: _visible ? w['hide'] : w['show'],
+            icon: Icon(_visible ? Icons.visibility_off : Icons.visibility),
+            onPressed: () => setState(() => _visible = !_visible),
+          ),
+        ),
+      ),
+      if (_error != null) ...[const SizedBox(height: Kit.s2), Text(_error!, style: t.bodyMedium)],
+      const SizedBox(height: Kit.s3),
+      Wrap(spacing: Kit.s2, runSpacing: Kit.s2, children: [
+        FilledButton(key: UnattendedPasswordPanel.saveKey, onPressed: _busy ? null : _save, child: Text(w['save']!)),
+        OutlinedButton(
+            key: UnattendedPasswordPanel.makeKey, onPressed: _busy ? null : _make, child: Text(w['generate']!)),
+      ]),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final w = passwordCopy;
     switch (_step) {
+      case _Step.choose:
+        return _choose(t);
       case _Step.shown:
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(w['shown.title']!, style: t.titleMedium),
@@ -172,42 +256,32 @@ class _UnattendedPasswordPanelState extends State<UnattendedPasswordPanel> {
             ),
           const SizedBox(height: Kit.s2),
           Row(children: [
-            FilledButton(onPressed: _busy ? null : _make, child: Text(w['confirm.replace']!)),
+            FilledButton(onPressed: () => setState(() => _step = _Step.choose), child: Text(w['confirm.replace']!)),
             const SizedBox(width: Kit.s2),
-            TextButton(
-              onPressed: _busy ? null : () => setState(() => _step = _Step.idle),
-              child: Text(w['confirm.cancel']!),
-            ),
+            TextButton(onPressed: () => setState(() => _step = _Step.idle), child: Text(w['confirm.cancel']!)),
           ]),
         ]);
       case _Step.idle:
       case _Step.saved:
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          if (_step == _Step.saved)
+          if (_step == _Step.saved) ...[
             Row(children: [
               const Icon(Icons.check_circle, color: Kit.ok),
               const SizedBox(width: Kit.s2),
               Text(w['saved']!),
-            ])
-          else if (widget.passwordSet && !widget.generated)
-            Text(w['typed']!),
-          if (_error != null) ...[const SizedBox(height: Kit.s2), Text(_error!, style: t.bodyMedium)],
-          const SizedBox(height: Kit.s3),
+            ]),
+            const SizedBox(height: Kit.s3),
+          ],
           Align(
             alignment: Alignment.centerLeft,
-            child: (_set ? OutlinedButton.new : FilledButton.new)(
-              key: UnattendedPasswordPanel.makeKey,
-              onPressed: _busy
-                  ? null
-                  : () {
-                      _removeTrusted = false;
-                      if (_set) {
-                        setState(() => _step = _Step.confirm);
-                      } else {
-                        _make();
-                      }
-                    },
-              child: Text(_set ? w['remake']! : w['make']!),
+            child: OutlinedButton(
+              key: UnattendedPasswordPanel.changeKey,
+              onPressed: () => setState(() {
+                _removeTrusted = false;
+                _error = null;
+                _step = _Step.confirm;
+              }),
+              child: Text(w['change']!),
             ),
           ),
         ]);

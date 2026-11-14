@@ -7,12 +7,20 @@ import 'package:flutter_hbb/desktop/kit/simple_settings.dart';
 
 Widget host(Widget w) => MaterialApp(theme: Kit.theme(), home: Scaffold(body: w));
 
+/// 1.8.1: with no password set, the page carries the password field too; room to see the rest.
+void tall(WidgetTester tester) {
+  tester.view.physicalSize = const Size(1000, 2400);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+}
+
 SimpleSettings settings({
   String macName = 'Edit Bay 2',
   Future<void> Function(String)? onRename,
   bool passwordSet = false,
-  bool? passwordGenerated,
   Future<String> Function()? generatePassword,
+  Future<String> Function(String)? setPassword,
   Future<void> Function()? removeTrusted,
   bool remoteAccess = false,
   void Function(bool)? onRemoteAccess,
@@ -29,8 +37,8 @@ SimpleSettings settings({
       macName: macName,
       onRename: onRename ?? (_) async {},
       passwordSet: passwordSet,
-      passwordGenerated: passwordGenerated ?? passwordSet,
       generatePassword: generatePassword ?? () async => 'Abc23defGhjk45mnPqrs',
+      setPassword: setPassword ?? (_) async => '',
       removeTrusted: removeTrusted,
       remoteAccess: remoteAccess,
       onRemoteAccess: onRemoteAccess ?? (_) {},
@@ -66,11 +74,13 @@ void main() {
     await tester.pumpWidget(host(settings(passwordSet: false)));
     expect(find.text('Password for when no one is here'), findsOneWidget);
     expect(find.text('Not set. Someone has to be at this Mac to click Allow each time.'), findsOneWidget);
-    expect(find.text(passwordCopy['make']!), findsOneWidget);
-    expect(find.byType(TextField).evaluate().length, 1, reason: 'only the name: nobody types a password');
+    expect(find.text(passwordCopy['choose']!), findsOneWidget);
+    expect(find.text(passwordCopy['generate']!), findsOneWidget);
+    expect(find.byKey(UnattendedPasswordPanel.typedKey), findsOneWidget, reason: '1.8.1: type your own');
     await tester.pumpWidget(host(settings(passwordSet: true)));
     expect(find.text('Set. Your other computers can get in with it when no one is here.'), findsOneWidget);
-    expect(find.text(passwordCopy['remake']!), findsOneWidget);
+    expect(find.text(passwordCopy['change']!), findsOneWidget);
+    expect(find.byKey(UnattendedPasswordPanel.typedKey), findsNothing, reason: 'never shows the one set');
   });
 
   testWidgets('Make a password: the service makes it, shown once', (tester) async {
@@ -79,7 +89,7 @@ void main() {
       made++;
       return 'Abc23defGhjk45mnPqrs';
     })));
-    await tester.tap(find.text(passwordCopy['make']!));
+    await tester.tap(find.byKey(UnattendedPasswordPanel.makeKey));
     await tester.pump();
     expect(made, 1);
     expect(find.text('Abc23defGhjk45mnPqrs'), findsOneWidget);
@@ -94,12 +104,12 @@ void main() {
     String clip = '';
     await tester.pumpWidget(host(UnattendedPasswordPanel(
       passwordSet: false,
-      generated: false,
       generate: () async => 'Abc23defGhjk45mnPqrs',
+      setTyped: (_) async => '',
       copyText: (t) async => clip = t,
       readClipboard: () async => clip,
     )));
-    await tester.tap(find.text(passwordCopy['make']!));
+    await tester.tap(find.byKey(UnattendedPasswordPanel.makeKey));
     await tester.pump();
     await tester.tap(find.text(passwordCopy['copy']!));
     await tester.pump();
@@ -118,7 +128,7 @@ void main() {
           return 'Abc23defGhjk45mnPqrs';
         },
         removeTrusted: () async => removed++)));
-    await tester.tap(find.text(passwordCopy['remake']!));
+    await tester.tap(find.byKey(UnattendedPasswordPanel.changeKey));
     await tester.pump();
     expect(find.text(passwordCopy['confirm.title']!), findsOneWidget);
     expect(made, 0);
@@ -127,18 +137,23 @@ void main() {
     await tester.ensureVisible(find.text(passwordCopy['confirm.replace']!));
     await tester.tap(find.text(passwordCopy['confirm.replace']!));
     await tester.pump();
+    expect((made, removed), (0, 0), reason: 'Replace opens the choice; nothing changes yet');
+    await tester.ensureVisible(find.byKey(UnattendedPasswordPanel.makeKey));
+    await tester.tap(find.byKey(UnattendedPasswordPanel.makeKey));
+    await tester.pump();
     expect((made, removed), (1, 1));
   });
 
   testWidgets('a password the service refuses says so', (tester) async {
     await tester.pumpWidget(host(settings(generatePassword: () async => '')));
-    await tester.tap(find.text(passwordCopy['make']!));
+    await tester.tap(find.byKey(UnattendedPasswordPanel.makeKey));
     await tester.pumpAndSettle();
     expect(find.text(passwordCopy['failed']!), findsOneWidget);
     expect(find.byKey(UnattendedPasswordPanel.shownKey), findsNothing);
   });
 
   testWidgets('remote access, open at login and updates are switches', (tester) async {
+    tall(tester);
     final access = <bool>[], login = <bool>[], updates = <bool>[];
     await tester.pumpWidget(host(settings(
         remoteAccess: false, onRemoteAccess: access.add, openAtLogin: false, onOpenAtLogin: login.add,
@@ -163,6 +178,7 @@ void main() {
   });
 
   testWidgets('no open-at-login row when the page passes none; the Access slot shows', (tester) async {
+    tall(tester);
     await tester.pumpWidget(host(settings(access: const Text('ACCESS ROWS'))));
     expect(find.widgetWithText(SwitchListTile, 'Open Boring Remote at login'), findsNothing);
     expect(find.text('ACCESS ROWS'), findsOneWidget);
@@ -171,6 +187,7 @@ void main() {
   testWidgets('turning remote access off says what it stops first, and only then turns it off',
       (tester) async {
     final login = <bool>[];
+    tall(tester);
     const why = "Turn this off and your other computers can't get into this one, starting now. "
         'Turn it back on to let them in. Your Mac may ask you to confirm, and Boring Remote may restart.';
     await tester.pumpWidget(host(settings(remoteAccess: true, onRemoteAccess: login.add)));
@@ -232,11 +249,47 @@ void main() {
   });
 
   testWidgets('Setup can be opened again from Settings', (tester) async {
+    tall(tester);
     var opened = 0;
     await tester.pumpWidget(host(settings(onRunSetup: () => opened++)));
     await tester.tap(find.text('Run Setup again'));
     expect(opened, 1);
     await tester.pumpWidget(host(settings()));
     expect(find.text('Run Setup again'), findsNothing);
+  });
+
+  // 1.8.1 owner decision 2: type your own password; the service's rules decide, and say why not.
+  testWidgets('a typed password the service takes is saved, never shown back', (tester) async {
+    final got = <String>[];
+    await tester.pumpWidget(host(settings(setPassword: (p) async {
+      got.add(p);
+      return '';
+    })));
+    await tester.enterText(find.byKey(UnattendedPasswordPanel.typedKey), 'Tr0ut-river9');
+    await tester.tap(find.byKey(UnattendedPasswordPanel.saveKey));
+    await tester.pump();
+    expect(got, ['Tr0ut-river9']);
+    expect(find.text(passwordCopy['saved']!), findsOneWidget);
+    expect(find.text('Tr0ut-river9'), findsNothing);
+    expect(find.text('Set. Your other computers can get in with it when no one is here.'), findsOneWidget);
+  });
+
+  testWidgets('a typed password the service refuses says why and keeps the field', (tester) async {
+    await tester.pumpWidget(host(settings(setPassword: (_) async => 'Use at least 12 characters.')));
+    await tester.enterText(find.byKey(UnattendedPasswordPanel.typedKey), 'short1');
+    await tester.tap(find.byKey(UnattendedPasswordPanel.saveKey));
+    await tester.pump();
+    expect(find.text('Use at least 12 characters.'), findsOneWidget);
+    expect(find.text(passwordCopy['saved']!), findsNothing);
+    expect(find.byKey(UnattendedPasswordPanel.typedKey), findsOneWidget);
+  });
+
+  testWidgets('the typed password is hidden until Show', (tester) async {
+    await tester.pumpWidget(host(settings()));
+    TextField field() => tester.widget<TextField>(find.byKey(UnattendedPasswordPanel.typedKey));
+    expect(field().obscureText, isTrue);
+    await tester.tap(find.byTooltip(passwordCopy['show']!));
+    await tester.pump();
+    expect(field().obscureText, isFalse);
   });
 }

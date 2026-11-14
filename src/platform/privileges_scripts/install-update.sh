@@ -5,12 +5,17 @@
 #
 #   boring-install-update.sh <package.app.tar.xz> <base64 sig> <X.Y.Z>
 #   boring-install-update.sh --move-bundle
+#   boring-install-update.sh --repair
 #
 # v1.7 t17: the bundle is "Boring Remote.app"; 1.6.x installed "BoringRemote.app" and its
 # updater can only put a new version there. --move-bundle (the app runs it once, with one
 # admin prompt) and every install leave one bundle at the new path, with both launchd
 # plists rewritten by its own `service --write-plists` and both jobs reloaded. The exe
 # stays BoringRemote and the bundle id is unchanged, so TCC grants carry over.
+# 1.8.1: --repair (Home's "Start it", one admin prompt) for a background service that isn't
+# running: a bundle dragged over an older one, a quarantined bundle, launchd holding a job at
+# "spawn failed", or never installed. The bundle made root's, quarantine off, both plists
+# rewritten, both jobs booted out and in, and checked; exit 1 if either stays down.
 # Trusts nothing from the caller: copies the package somewhere only root can
 # write, re-verifies its sig with the installed app's own `--boring-verify-package`,
 # and checks the bundle's version before touching /Applications.
@@ -172,6 +177,28 @@ if [ "${1:-}" = --move-bundle ]; then
     ( trap '' HUP; sleep 2; launchctl asuser "$CONSOLE_UID" sudo -u "$CONSOLE_USER" open "$APP" ) </dev/null >/dev/null 2>&1 &
   fi
   echo "install-update: moved to $APP"
+  exit 0
+fi
+
+if [ "${1:-}" = --repair ]; then
+  [ $# -eq 1 ] || fail "usage: --repair"
+  needs_move && move_bundle
+  [ -x "$APP/Contents/MacOS/$APP_NAME" ] || fail "no installed app at $APP"
+  lock_bundle "$APP"
+  xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
+  "$APP/Contents/MacOS/service" --write-plists || fail "cannot write the launchd plists"
+  launchctl bootout "system/$SERVICE_LABEL" 2>/dev/null || true
+  job_gone "system/$SERVICE_LABEL"
+  launchctl bootstrap system "$DAEMON_PLIST" 2>/dev/null || launchctl load -w "$DAEMON_PLIST" || true
+  down=
+  job_up "system/$SERVICE_LABEL" || { echo "install-update: the service did not come up" >&2; down=1; }
+  if user_session; then
+    agent_out
+    agent_in
+    job_up "gui/$CONSOLE_UID/$AGENT_LABEL" || { echo "install-update: --server did not come up" >&2; down=1; }
+  fi
+  [ -z "$down" ] || exit 1
+  echo "install-update: background service running"
   exit 0
 fi
 

@@ -109,6 +109,7 @@ void main() {
       onRename: (_) async {},
       passwordSet: true,
       generatePassword: () async => '',
+      setPassword: (_) async => '',
       remoteAccess: true,
       onRemoteAccess: (_) {},
       checkUpdates: true,

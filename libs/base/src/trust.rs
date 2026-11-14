@@ -28,11 +28,12 @@
 //!   stream (src/trust_policy.rs). Allow stores that key (`pk`) with the entry, next to the token
 //!   when there is one. On the Hosted path there is no token exchange: the key is what finds the
 //!   entry ([`Admission::prove`]). A Machine ID, name or hwid alone never does.
-//! - A new Controller needs Allow on this computer even with the right Unattended Password
-//!   (spec stories 13 and 16): the password alone no longer stores or lets in a stranger. Allow
-//!   stores it only when its password checked out and no other session is open (the click could
-//!   come from a Controller driving this computer). No password set here: Allow lets it in for
-//!   that session only.
+//! - 1.8.1 (owner decision 3): the right Unattended Password lets a Controller in with nobody here,
+//!   one never seen before included, and stores it as Trusted (by its token on a Direct Link, its
+//!   proven key on the Hosted path). With no password set, Allow lets it in for that session
+//!   only; Allow stores one only after its password checked out with no other session open (the
+//!   click could come from a Controller driving this computer). A Controller whose key finds a removed entry still waits for Allow after the
+//!   password: Remove is not undone by the password ([`Admission::waits_after_password`]).
 //! - A Trusted Controller found by its key still gives the Unattended Password (Hosted is open to
 //!   anyone who has a Machine ID); one found by its token on a Direct Link comes in silently, as
 //!   in 1.7.
@@ -489,6 +490,13 @@ impl Admission {
         self.waiting = Some(password_right);
     }
 
+    /// 1.8.1 (decision 3), once the Unattended Password checked out: true only for a Controller found
+    /// removed (by its token or its proven key), which still waits for Allow here. Everyone else is
+    /// in: a Trusted one, and one never seen before (stored as Trusted by [`Admission::approve`]).
+    pub fn waits_after_password(&self) -> bool {
+        self.removed_key().is_some()
+    }
+
     /// 1.8: whether this connection is waiting on Allow (a new login request on it then ends it,
     /// so a click can't land on a different login than the one the ask showed).
     pub fn waiting(&self) -> bool {
@@ -625,8 +633,10 @@ impl Admission {
             self.stored_as_always_ask(t, name);
             return ok;
         }
-        // 1.8: only Allow here stores a new Controller; the password alone lets nobody new in.
-        if how != SignIn::Allowed {
+        // 1.8.1 (decision 3): Allow here, or this session's right Unattended Password, stores a new
+        // Controller. Anything else (a one-time code, a recent session) stores nothing.
+        let by_password = how == SignIn::UnattendedPassword && self.password_right;
+        if how != SignIn::Allowed && !by_password {
             self.pending = None;
             return false;
         }
@@ -1130,12 +1140,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_password_alone_never_stores_a_new_controller() {
-        // 1.8 (spec stories 13, 16): a stranger with the right Unattended Password still needs
-        // Allow here; the password lets nobody new in and stores nothing.
+    async fn the_right_password_lets_a_new_controller_in_and_remembers_it() {
+        // 1.8.1 (owner decision 3, replaces 1.8.0's the_password_alone_never_stores_a_new_controller):
+        // a Controller never seen before with the right Unattended Password gets in with nobody
+        // here, and its token is Trusted from then on.
         let mut trusted = Trusted::default();
         let (mut a, issued) = connect(&trusted, None).await;
         assert!(!a.must_ask() && !a.skips_click());
+        a.unattended_password_right();
+        assert!(!a.waits_after_password(), "nobody needs to click");
+        assert!(a.approve_into(&mut trusted, SignIn::UnattendedPassword, "Stage Left"));
+        assert_eq!(trusted.list().len(), 1);
+        assert_eq!(trusted.list()[0].name, "Stage Left");
+        let (b, _) = connect(&trusted, issued).await;
+        assert!(b.is_trusted(), "remembered as Trusted, as an Allow would");
+    }
+
+    #[tokio::test]
+    async fn the_password_sign_in_stores_nothing_unless_the_password_was_checked_here() {
+        // Defense in depth: the sign-in kind alone, without this session's password checking out
+        // (connection.rs calls unattended_password_right), stores nothing.
+        let mut trusted = Trusted::default();
+        let (mut a, issued) = connect(&trusted, None).await;
         assert!(!a.approve_into(&mut trusted, SignIn::UnattendedPassword, "Stage Left"));
         assert!(trusted.list().is_empty());
         let (b, _) = connect(&trusted, issued).await;
@@ -1511,6 +1537,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn hosted_new_controller_with_the_right_password_is_stored_by_its_key() {
+        // 1.8.1 (decision 3): no Allow needed; its proven key is what finds it next time.
+        let (sk, pk) = keypair();
+        let mut t = Trusted::default();
+        let mut a = Admission::default();
+        a.prove(signed(&sk, &pk, "c1", "123", "9"), &t);
+        a.unattended_password_right();
+        assert!(!a.waits_after_password());
+        assert!(a.approve_into(&mut t, SignIn::UnattendedPassword, "Laptop"));
+        let mut b = Admission::default();
+        b.prove(signed(&sk, &pk, "c2", "123", "9"), &Trusted::parse(&t.to_json()));
+        assert!(b.skips_click());
+        // A login that proves no key (stock RustDesk, 1.7) and has no token gets in, stores nothing.
+        let mut c = Admission::default();
+        c.prove(None, &t);
+        c.unattended_password_right();
+        assert!(!c.waits_after_password());
+        let before = t.list().len();
+        assert!(!c.approve_into(&mut t, SignIn::UnattendedPassword, "Stock"));
+        assert_eq!(t.list().len(), before);
+    }
+
+    #[tokio::test]
     async fn allow_stores_only_after_the_right_password_with_no_other_session_open() {
         let (sk, pk) = keypair();
         for (password_right, others, stored) in [(true, 0, true), (false, 0, false), (true, 1, false)] {
@@ -1550,6 +1599,8 @@ mod tests {
         let mut c = Admission::default();
         c.prove(signed(&sk, &pk, "c", "1", "9"), &t);
         assert!(!c.must_ask() && !c.skips_click(), "found by key: the password first, then Allow");
+        c.unattended_password_right();
+        assert!(c.waits_after_password(), "1.8.1: the password still doesn't undo Remove");
         assert_eq!(c.ask_info("").boring_trust, "removed");
         assert!(!c.approve_into(&mut t, SignIn::UnattendedPassword, "Laptop"), "the password does not undo Remove");
         c.wait_for_allow(true);

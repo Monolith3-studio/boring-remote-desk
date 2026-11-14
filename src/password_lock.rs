@@ -11,13 +11,19 @@
 //!   Settings window can't loosen them. Out of scope: a Controller that runs its own code as
 //!   the logged-in user can talk to the daemon directly; nothing here stops that.
 //!
-//! - `hosted_servers` / `hosted_on`: a Target registers with the Hosted servers only once it has a
-//!   password this app generated (ticket 09). The daemon sets `GENERATED_OPTION` together with
-//!   that password (`set_generated`, IPC `GENERATED_CONFIG`); any other password write clears it,
-//!   no Options write can set it, and no remote session can send `GENERATED_CONFIG`. A 1.7.x typed
-//!   password keeps the tailnet only. Direct IP is a separate listener and keeps working.
+//! - Hosted servers (1.8.1, owner decision 1): every Target registers with them from first launch,
+//!   password or not. With no permanent password a login still waits for a click (Allow) on the
+//!   Target, so a fresh install is reachable but not open. `GENERATED_OPTION` stays as a record of
+//!   which kind of password is set (generated or typed); nothing gates on it any more.
+//! - `typed_password_problem` (decision 2): a typed permanent password counts the same as a
+//!   generated one, if it has 12+ characters, a letter and a digit, isn't trivially weak and doesn't
+//!   hold the Machine ID. The daemon checks it again on its IPC write (rebrand TYPED_GUARD).
+//! - `Lockout` (decision 3): 5 wrong permanent passwords from any source within 15 minutes stop all
+//!   password logins to this Target for 30 minutes; a click (Allow) here still works. Kept in a
+//!   server option (`LOCKOUT_OPTION`) so a restart doesn't reset it; only the daemon writes it.
 //!
-//! The decisions are pure; `generate_and_set` and `authed_sessions` are the thin wiring.
+//! The decisions are pure; `generate_and_set`, `set_typed`, `password_locked`, `password_failed` and
+//! `authed_sessions` are the thin wiring.
 use base::config::keys;
 use hbb_common::{
     config::Config,
@@ -42,8 +48,35 @@ pub const PROTECTED_CONFIG: &[&str] = &["permanent-password", GENERATED_CONFIG, 
 
 /// IPC `Data::Config` name: set this generated password and mark it generated (ticket 09).
 pub const GENERATED_CONFIG: &str = "boring-generated-password";
-/// The daemon's marker: "Y" while the permanent password is one this app generated.
+/// The daemon's marker: "Y" while the permanent password is one this app generated. A record
+/// only (1.8.1): a typed password counts the same.
 pub const GENERATED_OPTION: &str = "boring-password-generated";
+
+/// A typed password (decision 2): at least this many characters.
+pub const MIN_TYPED_LEN: usize = 12;
+pub const TOO_SHORT: &str = "Use at least 12 characters.";
+pub const LETTER_AND_DIGIT: &str = "Use at least one letter and one number.";
+pub const TOO_WEAK: &str = "That one's too easy to guess. Try something less obvious.";
+pub const HAS_MACHINE_ID: &str = "Leave this computer's Machine ID out of it.";
+/// The daemon said no (a remote session is open, or changes are off).
+pub const SET_FAILED: &str = "Couldn't set the password. If someone is connected to this computer, try again after they disconnect.";
+/// Words that, with digits and symbols around them, are still one guess away.
+const COMMON: &[&str] = &[
+    "password", "qwerty", "qwertyuiop", "asdf", "letmein", "admin", "welcome", "iloveyou",
+    "boringremote", "remote", "church",
+];
+
+/// Server option (decision 3): "<locked until>|<wrong-password times>", unix seconds. The daemon's
+/// alone: no Options write sets or clears it (`guard_options`).
+pub const LOCKOUT_OPTION: &str = "boring-password-lockout";
+pub const LOCKOUT_FAILS: usize = 5;
+pub const LOCKOUT_WINDOW_SECS: u64 = 15 * 60;
+pub const LOCKOUT_SECS: u64 = 30 * 60;
+/// What a Controller is told while password logins are stopped; a 1.8.1 Controller shows it as a
+/// wait (someone here can still click Allow), an older one as a plain error.
+pub const LOCKED_ERROR: &str = "Too many wrong passwords, so this computer stopped taking its password for 30 minutes. If someone's there, they can click Allow.";
+/// The same for a Controller that only the password lets in ("Always ask for password").
+pub const LOCKED_NO_ALLOW: &str = "Too many wrong passwords, so this computer stopped taking its password for 30 minutes. Try again after that.";
 
 /// Options (IPC `Data::Options`) a remote session can't change. Locked ones are here too,
 /// in case a lock is ever dropped.
@@ -94,6 +127,160 @@ pub fn refuse_login(verification_method: &str) -> bool {
     verification_method != PERMANENT_ONLY
 }
 
+/// What's wrong with a typed permanent password, in words for the person typing it, or None.
+/// `machine_id`: this computer's (empty: not known yet).
+pub fn typed_password_problem(password: &str, machine_id: &str) -> Option<&'static str> {
+    let chars: Vec<char> = password.chars().collect();
+    if chars.len() < MIN_TYPED_LEN {
+        return Some(TOO_SHORT);
+    }
+    if !chars.iter().any(|c| c.is_alphabetic()) || !chars.iter().any(|c| c.is_ascii_digit()) {
+        return Some(LETTER_AND_DIGIT);
+    }
+    let squeezed: String = password.chars().filter(|c| !c.is_whitespace() && *c != '-').collect();
+    if !machine_id.is_empty() && squeezed.contains(machine_id) {
+        return Some(HAS_MACHINE_ID);
+    }
+    if trivially_weak(&chars) {
+        return Some(TOO_WEAK);
+    }
+    None
+}
+
+fn trivially_weak(chars: &[char]) -> bool {
+    let lower: Vec<char> = chars.iter().flat_map(|c| c.to_lowercase()).collect();
+    let n = lower.len();
+    // Three or fewer different characters ("aaaaaaaaaaa1", "a1a1a1a1a1a1").
+    let distinct: std::collections::HashSet<&char> = lower.iter().collect();
+    if distinct.len() <= 3 {
+        return true;
+    }
+    // A block said twice or more ("abab12abab12").
+    if (1..=n / 2).any(|p| (p..n).all(|i| lower[i] == lower[i - p])) {
+        return true;
+    }
+    // A run up or down the keyboard's rows of letters and digits ("123456789012", "abcdefghijk1"),
+    // with at most two other characters.
+    let step = |a: char, b: char, up: bool| {
+        let (a, b) = if up { (a, b) } else { (b, a) };
+        b as u32 == a as u32 + 1 || (a == '9' && b == '0')
+    };
+    let mut longest = 1;
+    for up in [true, false] {
+        let mut run = 1;
+        for i in 1..n {
+            run = if step(lower[i - 1], lower[i], up) { run + 1 } else { 1 };
+            longest = longest.max(run);
+        }
+    }
+    if n - longest <= 2 {
+        return true;
+    }
+    // A common word with only digits and symbols around it ("Password2026!").
+    let letters: String = lower.iter().filter(|c| c.is_alphabetic()).collect();
+    COMMON.contains(&letters.as_str())
+}
+
+/// Wrong permanent passwords on this Target, from any source (decision 3).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Lockout {
+    until: u64,
+    fails: Vec<u64>,
+}
+
+impl Lockout {
+    pub fn parse(option: &str) -> Self {
+        let parsed = (|| {
+            let (until, fails) = option.split_once('|')?;
+            let until = until.parse().ok()?;
+            let fails = fails
+                .split(',')
+                .filter(|t| !t.is_empty())
+                .map(|t| t.parse().ok())
+                .collect::<Option<Vec<u64>>>()?;
+            Some(Lockout { until, fails })
+        })();
+        parsed.unwrap_or_default()
+    }
+
+    pub fn to_option(&self) -> String {
+        let fails: Vec<String> = self.fails.iter().map(u64::to_string).collect();
+        format!("{}|{}", self.until, fails.join(","))
+    }
+
+    /// Password logins stopped. An end more than 30 minutes off is not one this build set (a clock
+    /// set back, a hand edit), so it never locks for longer than that.
+    pub fn locked(&self, now: u64) -> bool {
+        now < self.until && self.until - now <= LOCKOUT_SECS
+    }
+
+    pub fn minutes_left(&self, now: u64) -> u64 {
+        if self.locked(now) {
+            (self.until - now + 59) / 60
+        } else {
+            0
+        }
+    }
+
+    /// One wrong permanent password at `now`. While locked it changes nothing (no extension).
+    pub fn fail(&mut self, now: u64) {
+        if self.locked(now) {
+            return;
+        }
+        self.fails.retain(|t| *t <= now && now - t < LOCKOUT_WINDOW_SECS);
+        self.fails.push(now);
+        if self.fails.len() >= LOCKOUT_FAILS {
+            self.until = now + LOCKOUT_SECS;
+            self.fails.clear();
+        }
+    }
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// One read-modify-write of the lockout at a time (connections log in concurrently).
+static LOCKOUT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// connection.rs (rebrand LOCKOUT_GATE): password logins to this Target are stopped right now.
+pub fn password_locked() -> bool {
+    Lockout::parse(&Config::get_option(LOCKOUT_OPTION)).locked(now_secs())
+}
+
+/// connection.rs (rebrand LOCKOUT_COUNT): a permanent password was wrong.
+pub fn password_failed() {
+    let _guard = LOCKOUT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let now = now_secs();
+    let mut l = Lockout::parse(&Config::get_option(LOCKOUT_OPTION));
+    let was = l.locked(now);
+    l.fail(now);
+    if l.locked(now) && !was {
+        log::warn!("{} wrong passwords in {} minutes: password logins stopped for {} minutes",
+            LOCKOUT_FAILS, LOCKOUT_WINDOW_SECS / 60, LOCKOUT_SECS / 60);
+    }
+    Config::set_option(LOCKOUT_OPTION.to_owned(), l.to_option());
+}
+
+/// The bridge's typed password (decision 2): "" once the daemon took it, otherwise what to tell
+/// the person. Checked here for the words, and again by the daemon (rebrand TYPED_GUARD).
+pub fn set_typed(password: String) -> String {
+    if let Some(problem) = typed_password_problem(&password, &Config::get_id()) {
+        return problem.to_owned();
+    }
+    if crate::ui_interface::set_permanent_password_with_result(password) {
+        String::new()
+    } else {
+        SET_FAILED.to_owned()
+    }
+}
+
+/// The daemon's own check of a typed `permanent-password` write: removing it ("") is always a
+/// write it may take; anything else must pass the typed rules.
+pub fn typed_write_allowed(password: &str) -> bool {
+    password.is_empty() || typed_password_problem(password, &Config::get_id()).is_none()
+}
+
 pub fn config_write_allowed(name: &str, remote_sessions: usize) -> bool {
     remote_sessions == 0 || !PROTECTED_CONFIG.contains(&name)
 }
@@ -106,6 +293,7 @@ pub fn guard_options(
     remote_sessions: usize,
 ) -> HashMap<String, String> {
     pin_option(&mut incoming, current, GENERATED_OPTION);
+    pin_option(&mut incoming, current, LOCKOUT_OPTION);
     if remote_sessions == 0 {
         return incoming;
     }
@@ -120,15 +308,6 @@ fn pin_option(incoming: &mut HashMap<String, String>, current: &HashMap<String, 
         Some(v) => incoming.insert(key.to_string(), v.clone()),
         None => incoming.remove(key),
     };
-}
-
-/// True when this Target may register with the Hosted servers: its password is app-generated.
-pub fn hosted_ready(marker: &str, has_password: bool) -> bool {
-    marker == "Y" && has_password
-}
-
-pub fn hosted_on() -> bool {
-    hosted_ready(&Config::get_option(GENERATED_OPTION), Config::has_permanent_password())
 }
 
 /// Whether the daemon takes `password` as a generated one: the generator's shape, changes allowed,
@@ -156,18 +335,9 @@ pub fn set_generated(password: &str) -> bool {
     true
 }
 
-/// Any other password write (typed, removed, reset by hand): Hosted off until Generate.
+/// Any other password write (typed, removed, reset by hand): the marker says it isn't generated.
 pub fn clear_generated() {
     Config::set_option(GENERATED_OPTION.to_owned(), String::new());
-}
-
-/// The rendezvous servers to register with: none until `hosted_on`.
-pub fn hosted_servers(servers: Vec<String>, password_set: bool) -> Vec<String> {
-    if password_set {
-        servers
-    } else {
-        Vec::new()
-    }
 }
 
 /// Authorised connections of any kind (remote, file transfer, terminal, port forward).
@@ -326,24 +496,139 @@ mod tests {
         assert_eq!(guard_options(incoming.clone(), &HashMap::new(), 0), incoming);
     }
 
+    // 1.8.1 (owner decision 2): a typed password counts for Hosted the same as a generated one,
+    // so the generator's marker no longer gates anything. These replace 1.8.0's
+    // `no_password_registers_with_no_server`, `a_password_registers_with_the_hosted_servers` and
+    // `hosted_needs_the_generated_marker_and_a_password` (decision 1: every Target registers from
+    // first launch, password or not; check.py pins that no gate is patched into start_all).
+
+    const ID: &str = "296314610";
+
     #[test]
-    fn no_password_registers_with_no_server() {
-        let hosted = vec!["rs.theboringremote.com".to_owned()];
-        assert!(hosted_servers(hosted, false).is_empty());
+    fn a_typed_password_needs_12_characters_a_letter_and_a_digit() {
+        assert_eq!(typed_password_problem("Tr0ut-river", ID), Some(TOO_SHORT), "11 characters");
+        assert_eq!(typed_password_problem("Tr0ut-river9", ID), None, "12 is enough");
+        assert_eq!(typed_password_problem("trout river by the bridge", ID), Some(LETTER_AND_DIGIT));
+        assert_eq!(typed_password_problem("8675309 1984 2001", ID), Some(LETTER_AND_DIGIT));
+        assert_eq!(typed_password_problem("", ID), Some(TOO_SHORT));
+        // Characters, not bytes: 12 accented letters and a digit are 12+ characters.
+        assert_eq!(typed_password_problem("crème-brûlée9", ID), None);
+        assert_eq!(typed_password_problem("ééééé1", ID), Some(TOO_SHORT), "12 bytes, 6 characters");
     }
 
     #[test]
-    fn a_password_registers_with_the_hosted_servers() {
-        let hosted = vec!["rs.theboringremote.com".to_owned()];
-        assert_eq!(hosted_servers(hosted.clone(), true), hosted);
+    fn a_typed_password_that_is_trivially_weak_is_refused() {
+        for weak in [
+            "aaaaaaaaaaa1", "111111111111a", // one character, nearly
+            "123456789012a", "abcdefghijk1", "a123456789012", "9876543210987z", // runs
+            "abab12abab12", "ab1ab1ab1ab1", "a1a1a1a1a1a1", // a short block repeated
+            "password1234", "Password2026!", "qwerty123456", "letmein12345", "boringremote1",
+        ] {
+            assert_eq!(typed_password_problem(weak, ID), Some(TOO_WEAK), "{weak}");
+        }
+        for fine in ["Tr0ut-river9", "church-sound-booth-7", "my password is 4 hymns", "Zq8vT3mkLp2w"] {
+            assert_eq!(typed_password_problem(fine, ID), None, "{fine}");
+        }
     }
 
     #[test]
-    fn hosted_needs_the_generated_marker_and_a_password() {
-        assert!(hosted_ready("Y", true));
-        assert!(!hosted_ready("", true), "a 1.7.x typed password keeps Hosted off");
-        assert!(!hosted_ready("Y", false), "marker left behind with no password");
-        assert!(!hosted_ready("N", true));
+    fn a_typed_password_never_holds_the_machine_id() {
+        assert_eq!(typed_password_problem("296314610abc", ID), Some(HAS_MACHINE_ID));
+        assert_eq!(typed_password_problem("x296314610xyz", ID), Some(HAS_MACHINE_ID));
+        assert_eq!(typed_password_problem("296314610abc", "123456789"), None, "another computer's ID");
+        assert_eq!(typed_password_problem("Tr0ut-river9", ""), None, "no ID yet");
+    }
+
+    #[test]
+    fn the_generator_always_passes_the_typed_rules_or_is_still_taken() {
+        // A generated password goes through its own IPC arm; the rules are for typing. Still, most
+        // generated ones pass them, and none is refused for its shape by the daemon.
+        let mut rng = StdRng::seed_from_u64(7);
+        let passing = (0..500).filter(|_| typed_password_problem(&generate_with(&mut rng), ID).is_none()).count();
+        assert!(passing > 400, "{passing}");
+    }
+
+    #[test]
+    fn lockout_after_five_wrong_passwords_in_fifteen_minutes() {
+        let mut l = Lockout::default();
+        let t0 = 1_800_000_000;
+        for i in 0..4 {
+            l.fail(t0 + i * 60);
+            assert!(!l.locked(t0 + i * 60), "{} wrong", i + 1);
+        }
+        l.fail(t0 + 4 * 60);
+        assert!(l.locked(t0 + 4 * 60), "5 wrong in 4 minutes");
+        assert!(l.locked(t0 + 4 * 60 + LOCKOUT_SECS - 1));
+        assert!(!l.locked(t0 + 4 * 60 + LOCKOUT_SECS), "30 minutes later");
+        assert_eq!(l.minutes_left(t0 + 4 * 60 + 60), 29);
+    }
+
+    #[test]
+    fn wrong_passwords_spread_over_more_than_fifteen_minutes_never_lock() {
+        let mut l = Lockout::default();
+        let t0 = 1_800_000_000;
+        for i in 0..20 {
+            l.fail(t0 + i * 4 * 60); // one every 4 minutes: never 5 inside 15
+            assert!(!l.locked(t0 + i * 4 * 60), "attempt {i}");
+        }
+    }
+
+    #[test]
+    fn failures_while_locked_do_not_extend_it_and_it_starts_fresh_after() {
+        let mut l = Lockout::default();
+        let t0 = 1_800_000_000;
+        for i in 0..5 {
+            l.fail(t0 + i);
+        }
+        let until = t0 + 4 + LOCKOUT_SECS;
+        l.fail(t0 + 600);
+        assert!(!l.locked(until), "not extended");
+        l.fail(until + 1);
+        assert!(!l.locked(until + 1), "one wrong after the lockout is one, not six");
+    }
+
+    #[test]
+    fn the_lockout_survives_a_restart_and_a_bad_value_never_locks_forever() {
+        let mut l = Lockout::default();
+        let t0 = 1_800_000_000;
+        for i in 0..5 {
+            l.fail(t0 + i);
+        }
+        let saved = l.to_option();
+        let back = Lockout::parse(&saved);
+        assert_eq!(back, l);
+        assert!(back.locked(t0 + 10));
+        let mut three = Lockout::default();
+        for i in 0..3 {
+            three.fail(t0 + i);
+        }
+        let mut back = Lockout::parse(&three.to_option());
+        back.fail(t0 + 10);
+        back.fail(t0 + 11);
+        assert!(back.locked(t0 + 11), "failures before the restart still count");
+        // Garbage, or an end far in the future (a clock set back, a hand edit): never past 30 minutes.
+        assert_eq!(Lockout::parse("nonsense"), Lockout::default());
+        let far = Lockout::parse(&format!("{}|", t0 + 10 * LOCKOUT_SECS));
+        assert!(!far.locked(t0), "more than 30 minutes away is not a lockout this build set");
+        assert!(far.locked(t0 + 10 * LOCKOUT_SECS - 60), "within 30 minutes of its end, it is");
+    }
+
+    #[test]
+    fn the_lockout_option_is_the_daemons_alone() {
+        let current = map(&[(LOCKOUT_OPTION, "1800001800|")]);
+        let out = guard_options(map(&[(LOCKOUT_OPTION, ""), ("theme", "dark")]), &current, 0);
+        assert_eq!(out.get(LOCKOUT_OPTION).map(String::as_str), Some("1800001800|"), "not cleared by an Options write");
+        let out = guard_options(map(&[(LOCKOUT_OPTION, "1|")]), &HashMap::new(), 0);
+        assert_eq!(out.get(LOCKOUT_OPTION), None, "not set by one either");
+    }
+
+    #[test]
+    fn the_locked_messages_are_plain() {
+        for m in [LOCKED_ERROR, LOCKED_NO_ALLOW] {
+            assert!(m.contains("30 minutes"), "{m}");
+            assert!(!m.to_lowercase().contains("failed") && !m.to_lowercase().contains("not allowed"), "{m}");
+        }
+        assert!(LOCKED_ERROR.contains("Allow"));
     }
 
     #[test]

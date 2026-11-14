@@ -750,6 +750,7 @@ INSTALL_SCRIPT = "src/platform/privileges_scripts/install-update.sh"
 ROOT_CALLERS = {
     "src/update_install_run.rs:OSA": "runs Resources/boring-install-update.sh (slice 6), the one update path",
     "libs/base/src/bundle_move.rs:OSA": "runs the same script --move-bundle: 1.6.x's bundle to Boring Remote.app (t17)",
+    "libs/base/src/bundle_move.rs:OSA_REPAIR": "runs the same script --repair: Home's Start it, the background service (1.8.1)",
     "src/platform/macos.rs:elevate": "upstream daemon install/uninstall elevation, not an update",
     "src/platform/macos.rs:update_me": "upstream updater; dead because start_auto_update_macos returns first",
     "src/platform/privileges_scripts/update.scpt": "upstream updater script, only reached from update_me",
@@ -984,8 +985,11 @@ def trust_checks(c, cfg):
     once = [n for n, ok in [
         ("Allow and the Unattended Password are told apart, everything else is this session",
          rebrand.T04_GRANT in conn and "_ => base::trust::SignIn::ThisSessionOnly," in rebrand.T04_GRANT),
-        ("approve_into stores a new Controller only on Allow (1.8), nothing for ThisSessionOnly",
-         "if how != SignIn::Allowed {\n            self.pending = None;\n            return false;\n        }" in grant),
+        ("approve_into stores a new Controller only on Allow or this session's right Unattended Password "
+         "(1.8.1), nothing for ThisSessionOnly",
+         "let by_password = how == SignIn::UnattendedPassword && self.password_right;\n"
+         "        if how != SignIn::Allowed && !by_password {\n            self.pending = None;\n            return false;\n        }"
+         in grant),
     ] if not ok]
     c.fact("a one-time code lets a Controller in for that session only (ADR 0005)", not once, "; ".join(once))
 
@@ -1047,7 +1051,7 @@ def always_ask_checks(c, conn, rs, dart):
         ("connection.rs sends an always-ask Controller to the password before any ask or trust gate",
          ask in conn and ask in rebrand.T04_TRUSTED_SKIP
          and -1 < conn.find(ask) < conn.find("if self.boring_trust.must_ask() {")
-         < conn.find("if !self.boring_trust.skips_click() {")),
+         < conn.find("if self.boring_trust.waits_after_password() {")),
         ("only the Unattended Password counts, never a one-time code or a recent session",
          "self.validate_password(allow_logon_screen_password)\n"
          "                    && self.conn_audit_primary_auth == ConnAuditPrimaryAuth::PermanentPassword\n" in ask
@@ -2010,10 +2014,19 @@ def workflow_guard(c):
     c.fact("no GitHub Actions workflow (.github/workflows/ is empty)", not found, ", ".join(sorted(found)))
 
 
+def loose(text):
+    """`text` as a regex where any run of whitespace matches any other (rebrand.py's inserted code)."""
+    return r"\s*".join(re.escape(part) for part in text.split())
+
+
+# 1.8.1 (decision 3): this Target's lockout sits between the IP throttle and the password check, and
+# every wrong password counts toward it.
 THROTTLED_LOGIN = re.compile(
     r"let \(failure, res\) = self\.check_failure\(0\)\.await;\s*if !res \{\s*return true;\s*\}\s*"
+    + loose(rebrand.LOCKOUT_GATE) + r"\s*"
     r"if !self\.validate_password\([^)]*\) \{\s*"
-    r"self\.update_failure_with_scope\(failure, false, 0, FailureScope::Default\);")
+    r"self\.update_failure_with_scope\(failure, false, 0, FailureScope::Default\);\s*"
+    + loose(rebrand.LOCKOUT_COUNT))
 LOGON = "send_logon_response_and_keep_alive().await"
 # The prompt-and-wait tail both gates copy from upstream's click branch.
 CLICK_WAIT = (r"#\[cfg\(not\(any\(target_os = \"android\", target_os = \"ios\"\)\)\)\]\s*"
@@ -2082,7 +2095,7 @@ def trust_gate(conn):
     """The trust gate's text, if it sits after the password check and before the reset and logon."""
     check = conn.find("if !self.validate_password(")
     gate = conn.find("self.boring_trust.unattended_password_right();\n"
-                     "                    if !self.boring_trust.skips_click() {", check)
+                     "                    if self.boring_trust.waits_after_password() {", check)
     reset = conn.find("self.update_failure_with_scope(failure, true, 0, FailureScope::Default);", check)
     logon = conn.find("if !self." + LOGON + " {", check)
     ok = 0 <= check < gate < reset < logon and "LOGIN_MSG_PASSWORD_WRONG" in conn[check:gate]
@@ -2113,13 +2126,17 @@ def password_lock_checks(c, locked):
 
     throttle = fn_body(conn, "async fn check_failure_with_scope(") or ""
     always = re.search(r"let \(failure, res\) = self\.check_failure\(0\)\.await;\s*if !res \{\s*return true;\s*\}\s*"
-                       r"if self\.validate_password\(allow_logon_screen_password\)", conn)
+                       r"// 1\.8\.1[^\n]*\s*if crate::password_lock::password_locked\(\) \{\s*" + BUMP +
+                       r"\s*self\.send_login_error\(crate::password_lock::LOCKED_NO_ALLOW\)\.await;\s*return true;\s*\}\s*"
+                       r"if self\.validate_password\(allow_logon_screen_password\)(?s:.*?)\} else \{\s*"
+                       + BUMP + r"\s*crate::password_lock::password_failed\(\);", conn)
     ok = (THROTTLED_LOGIN.search(conn) is not None and always is not None and conn.count("self.validate_password(") == 2
           and '"Too many wrong attempts"' in throttle and '"Please try 1 minute later"' in throttle
           and "let res = if failure.2 > 30 {" in throttle and "} else if time == failure.0 && failure.1 > 6 {" in throttle
           and "self.check_failure_with_scope(i, FailureScope::Default)"
           in (fn_body(conn, "async fn check_failure(&mut self, i: usize)") or ""))
-    c.fact("wrong passwords are still throttled before and after every password check", ok)
+    c.fact("wrong passwords are still throttled before and after every password check, and 5 wrong in 15 "
+           "minutes stop password logins to this Target for 30 (1.8.1 decision 3)", ok)
 
     ipc = c.read("src/ipc.rs")
     arms = [re.search(rf'name == "{k}" \{{\s*if {re.escape(rebrand.IPC_GUARD)} \{{\s*log::warn!\(', ipc)
@@ -2165,10 +2182,33 @@ def password_lock_checks(c, locked):
     validate = dialog.find("rules.where((r) => !r.validate(pass))")
     actions = re.search(r"return \[\s*cancelButton,\s*if \(localPasswordSet\) removeButton,\s*okButton,\s*"
                         r"generateButton,\s*\];", dialog)
-    c.fact("a typed password needs 16+ characters; Generate (Reset once set) is the main action",
-           sizes and min(sizes) >= 16 and 0 <= validate < dialog.find("mainSetPermanentPasswordWithResult(password: pass)")
-           and actions is not None and 'permanentPasswordSet ? "Reset" : "Generate"' in dialog,
-           f"min length {sizes}, Generate last {actions is not None}")
+    flat = lambda sig: re.sub(r"\s+", "", fn_body(lock, sig) or "")
+    min_len = re.search(r"pub const MIN_TYPED_LEN: usize = (\d+);", lock)
+    problem = fn_body(lock, "pub fn typed_password_problem(password: &str, machine_id: &str) -> Option<&'static str> {") or ""
+    arm = ipc[ipc.find('} else if name == "permanent-password" {'):]
+    arm = arm[:arm.find("} else if name == \"salt\"")]
+    typed_why = []
+    if not (sizes and min(sizes) >= 12 and 0 <= validate < dialog.find("mainSetTypedPermanentPassword(password: pass)")
+            and actions is not None and 'permanentPasswordSet ? "Reset" : "Generate"' in dialog):
+        typed_why.append(f"Set Password: min length {sizes}, through the service's rules, Generate last {actions is not None}")
+    if not (min_len and int(min_len.group(1)) >= 12 and "if chars.len() < MIN_TYPED_LEN {" in problem
+            and "is_alphabetic()" in problem and "is_ascii_digit()" in problem and "machine_id" in problem
+            and "trivially_weak(&chars)" in problem):
+        typed_why.append("typed_password_problem doesn't hold the rules")
+    if flat("pub fn typed_write_allowed(password: &str) -> bool {") != \
+            "password.is_empty()||typed_password_problem(password,&Config::get_id()).is_none()":
+        typed_why.append("the daemon's typed check isn't the rules")
+    if not (0 <= arm.find(rebrand.IPC_GUARD) < arm.find(rebrand.TYPED_GUARD.strip()) < arm.find("Config::set_permanent_password(&value)")):
+        typed_why.append("the daemon's permanent-password write isn't checked against the rules")
+    if not (0 <= flat("pub fn set_typed(password: String) -> String {").find("typed_password_problem(")
+            < flat("pub fn set_typed(password: String) -> String {").find("set_permanent_password_with_result(")):
+        typed_why.append("the bridge sets a typed password before checking it")
+    if (home + c.read(rebrand.SETTINGS)).count("setPassword: (p) => bind.mainSetTypedPermanentPassword(password: p),") != 2 \
+            or "pub fn main_set_typed_permanent_password(password: String) -> String {" not in c.read("src/flutter_ffi.rs"):
+        typed_why.append("Settings and Setup don't take a typed password")
+    c.fact("a typed password counts like a generated one once it has 12+ characters, a letter and a digit, isn't "
+           "trivially weak and doesn't hold the Machine ID; the service checks it on every path; Generate stays "
+           "(1.8.1 decision 2)", not typed_why, "; ".join(typed_why))
 
     shown = c.read("flutter/lib/desktop/widgets/generated_password.dart")
     once = fn_body(shown, "void showGeneratedPasswordOnce(String password) {") or ""
@@ -2207,7 +2247,7 @@ def logon_sites(conn, locked):
             and locked.get("verification-method") == "use-permanent-password",
         "right password, after the trust gate":
             lambda before: before.rstrip().endswith("self.update_failure_with_scope(failure, true, 0, FailureScope::Default);")
-            and before[-2500:].rfind("if !self.boring_trust.skips_click() {") > before[-2500:].rfind("if !self.validate_password(") >= 0,
+            and before[-2500:].rfind("if self.boring_trust.waits_after_password() {") > before[-2500:].rfind("if !self.validate_password(") >= 0,
         "2FA, only after a gated logon asked for it":
             lambda before: before[-1500:].rfind("if !self.awaiting_2fa {") > before[-1500:].rfind("message::Union::Auth2fa(tfa)") >= 0
             and conn.count("self.awaiting_2fa = true;") == 1
@@ -2423,10 +2463,11 @@ EFFECTIVE = ("let ok = if self.must_ask() { self.may_reinstate } else { self.may
 
 
 def controller_key_checks(c, locked):
-    """Ticket 06 on 1.7's Trusted list: a new Controller needs the password and Allow; only a token
-    (1.7, Direct Link) or a key it proves over this login (1.8, signed) finds its entry; Allow stores
-    only after the right password with no other session open; Remove ends its sessions; while
-    anyone is connected Settings only tightens the list. The ID it reports is never enough."""
+    """Ticket 06 on 1.7's Trusted list, 1.8.1 decision 3: the right password lets a Controller in with
+    nobody at the Target and stores it; only a removed one still waits for Allow. Only a token (1.7,
+    Direct Link) or a key it proves over this login (1.8, signed) finds its entry; Allow stores only
+    after the right password with no other session open; Remove ends its sessions; while anyone is
+    connected Settings only tightens the list. The ID it reports is never enough."""
     c.fact("new Controllers need the password and Allow on the Target (approve mode locked, ask can't hide)",
            locked.get("approve-mode") == "" and "approve-mode" in locked and locked.get("allow-hide-cm") == "N",
            f"approve-mode {locked.get('approve-mode')!r}, allow-hide-cm {locked.get('allow-hide-cm')!r}")
@@ -2436,16 +2477,19 @@ def controller_key_checks(c, locked):
     wait = trust_gate(conn)
     why = []
     if not wait or "self.boring_trust.unattended_password_right();" not in wait \
-            or "if !self.boring_trust.skips_click() {" not in wait or "self.boring_trust.wait_for_allow(true);" not in wait \
+            or "if self.boring_trust.waits_after_password() {" not in wait or "self.boring_trust.wait_for_allow(true);" not in wait \
             or not re.search(BUMP + r"\s*self\.boring_trust\.wait_for_allow\(true\);\s*" + CLICK_WAIT, wait):
         why.append("trust gate missing, out of place, or not counted")
     if squash(fn_body(trust, "pub fn skips_click(&self) -> bool {")) != SKIPS:
         why.append("something other than a Trusted entry's proven key skips Allow")
+    if squash(fn_body(trust, "pub fn waits_after_password(&self) -> bool {")) != "self.removed_key().is_some()":
+        why.append("after the right password, something other than a removed entry waits for Allow")
     if not squash(fn_body(trust, "pub fn prove(&mut self, pk: Option<[u8; 32]>, t: &Trusted) {")).startswith(PROVE):
         why.append("prove doesn't let a token decide first, or matches on something other than the proven key")
     if "pub fn by_pk(&self, pk: &str) -> Option<&TrustedController> {\n        if pk.len() != 64 {" not in trust:
         why.append("by_pk matches a short or empty key")
-    c.fact("a right password waits for Allow on the Target unless a Trusted Controller shows its token or key",
+    c.fact("the right password lets a Controller in with nobody at the Target, one never seen before included; "
+           "only one found removed still waits for Allow (1.8.1 decision 3)",
            not why, "; ".join(why))
 
     accept = conn.find("ipc::Data::Authorize => {")
@@ -2454,20 +2498,21 @@ def controller_key_checks(c, locked):
     stray = conn[gate:audit]
     approve = squash(fn_body(trust, "fn approve_into(&mut self, t: &mut Trusted, how: SignIn, name: &str) -> bool {"))
     c.fact("Allow only counts for a login waiting on it, and stores a Controller only after its password, "
-           "with no other session open",
+           "with no other session open; the right password stores a new one by itself (1.8.1)",
            0 <= accept < gate < audit and "conn.send_close_reason_no_retry(\"\").await;" in stray and "break;" in stray
            and "clear_failures(&mut LOGIN_FAILURES[0].lock().unwrap(), &conn.failure_keys());" in stray
            and squash(fn_body(trust, "pub fn take_wait(&mut self, others: usize) -> bool {")) == TAKE_WAIT
            and squash(fn_body(trust, "fn effective(&self, how: SignIn) -> SignIn {")) == EFFECTIVE
            and "let how = self.effective(how);" in (fn_body(trust, "pub fn approve(&mut self, how: SignIn, name: &str) {") or "")
-           and "if how != SignIn::Allowed { self.pending = None; return false; }" in approve
+           and ("let by_password = how == SignIn::UnattendedPassword && self.password_right; "
+                "if how != SignIn::Allowed && !by_password { self.pending = None; return false; }") in approve
            and "LOGIN_GRACE" in conn,
            f"Authorize arm at {accept}, take_wait at {gate}")
     login = conn.find("if let Some(message::Union::LoginRequest(lr)) = msg.union {")
     waits = re.findall(r"self\.boring_trust\.wait_for_allow\((?:true|false)\);", conn)
     c.fact("a new login on a connection waiting on Allow ends it (the click can't land on another login)",
            re.search(r"if self\.boring_trust\.waiting\(\) \{\s*self\.send_login_error\(\"Connection not allowed\"\)\.await;"
-                     r"\s*return false;", conn[login:login + 800]) is not None and len(waits) == 3,
+                     r"\s*return false;", conn[login:login + 800]) is not None and len(waits) == 4,
            f"{len(waits)} waits")
     c.fact("no Allow prompt for a login without the right password (empty or wrong)",
            rebrand.EMPTY_PASSWORD_NO_CM in conn and rebrand.EMPTY_PASSWORD_CM not in conn
@@ -2699,34 +2744,25 @@ def exposure_checks(c, cfg):
 
 
 def first_launch_checks(c):
-    """Ticket 09: a Target without an app-generated Permanent password stays off the Hosted servers
-    (its Machine ID is never registered) while Direct IP over the tailnet keeps working."""
+    """1.8.1 owner decision 1: every Target registers with the Hosted servers from first launch,
+    password or not (1.8.0's ticket 09 gate on a generated password is gone); Direct IP keeps
+    listening. With no password a login waits for Allow (password_lock_checks)."""
     med = c.read("src/rendezvous_mediator.rs")
     ipc = c.read("src/ipc.rs")
     lock = strip_tests_and_comments(c.read("src/password_lock.rs"))
     body = fn_body(med, "pub async fn start_all() {") or ""
     flat = lambda sig: re.sub(r"\s+", "", fn_body(lock, sig) or "")
-    gate = re.search(r"let servers = crate::password_lock::hosted_servers\(\s*Config::get_rendezvous_servers\(\),"
-                     r"\s*crate::password_lock::hosted_on\(\),\s*\);", body)
-    helper = flat("pub fn hosted_servers(servers: Vec<String>, password_set: bool) -> Vec<String> {")
-    ready = flat("pub fn hosted_ready(marker: &str, has_password: bool) -> bool {")
-    on = flat("pub fn hosted_on() -> bool {")
     spawn = re.search(r"let server_cloned = server\.clone\(\);\s*tokio::spawn\(async move \{\s*"
                       r"direct_server\(server_cloned\)\.await;\s*\}\);", body)
     loop = body.find("for host in servers.clone() {")
-    c.fact("no app-generated Permanent password, no Hosted servers: the Target registers its Machine ID only once "
-           "the generator's marker is set; Direct IP keeps listening (ticket 09)",
-           gate is not None and 0 <= gate.end() < loop and body.count("Config::get_rendezvous_servers()") == 1
-           and med.count("Self::start(server, host)") == 1 and helper == "ifpassword_set{servers}else{Vec::new()}"
-           and ready == 'marker=="Y"&&has_password'
-           and on == "hosted_ready(&Config::get_option(GENERATED_OPTION),Config::has_permanent_password())"
-           and spawn is not None and spawn.start() < body.find("\n        loop {\n"),
-           f"gate {gate is not None}, helper {helper!r}, ready {ready!r}, on {on!r}, Direct IP ungated {spawn is not None}")
-
-    ticks = re.findall(r"_ = timer\.tick\(\) => \{\s*if SHOULD_EXIT\.load\(Ordering::SeqCst\) \{\s*break;\s*\}"
-                       r"\s*if !crate::password_lock::hosted_on\(\) \{\s*break;", med)
-    c.fact("a live Hosted registration ends within a tick once the generated password is gone, whatever removed it "
-           "(ticket 09)", len(ticks) == 2 == med.count("_ = timer.tick() => {"), f"{len(ticks)} of 2 ticks")
+    gated = [n for n in ("hosted_servers", "hosted_on", "hosted_ready", "GENERATED_OPTION", "has_permanent_password")
+             if n in med or f"pub fn {n}(" in lock]
+    c.fact("every Target registers its Machine ID with the Hosted servers from first launch, password or not; "
+           "Direct IP keeps listening (1.8.1 decision 1)",
+           0 <= body.find("let servers = Config::get_rendezvous_servers();") < loop
+           and body.count("Config::get_rendezvous_servers()") == 1 and med.count("Self::start(server, host)") == 1
+           and not gated and spawn is not None and spawn.start() < body.find("\n        loop {\n"),
+           f"gate left: {gated}, Direct IP ungated {spawn is not None}")
 
     key = re.search(r'pub const GENERATED_CONFIG: &str = "([^"]+)";', lock)
     opt = re.search(r'pub const GENERATED_OPTION: &str = "([^"]+)";', lock)
@@ -2742,43 +2778,92 @@ def first_launch_checks(c):
                                       "Config::set_option(GENERATED_OPTION.to_owned(), \"Y\".to_owned());")]
     allowed = flat("pub fn generated_write_allowed(password: &str, remote_sessions: usize, change_disabled: bool) -> bool {")
     guard = fn_body(lock, "pub fn guard_options(") or ""
-    pinned = guard.find("pin_option(&mut incoming, current, GENERATED_OPTION);")
+    pinned = [guard.find(f"pin_option(&mut incoming, current, {k});") for k in ("GENERATED_OPTION", "LOCKOUT_OPTION")]
     gen = flat("pub fn generate_and_set() -> String {")
-    c.fact("only an app-generated password sets the Hosted marker: the daemon writes it with the password, any other "
-           "password write clears it, and no Options write or remote session sets it (ticket 09)",
+    c.fact("the generated-password marker and the lockout are the daemon's alone: it sets the marker with a generated "
+           "password, any other password write clears it, and no Options write or remote session sets or clears "
+           "either (tickets 09, 1.8.1)",
            key and opt and key.group(1) in protected and arm and clear
            and -1 not in order and order == sorted(order)
            and allowed == ("!change_disabled&&config_write_allowed(GENERATED_CONFIG,remote_sessions)"
                            "&&password.len()==LEN&&password.bytes().all(|b|ALPHABET.contains(&b))")
-           and 0 <= pinned < guard.find("if remote_sessions == 0")
+           and all(0 <= p < guard.find("if remote_sessions == 0") for p in pinned)
            and "ifsend_generated(pw.clone()){" in gen and "set_permanent_password" not in gen,
            f"protected {protected}, generated arm {arm is not None}, typed clears {clear is not None}, "
-           f"set_generated order {order}, options pin {pinned}")
+           f"set_generated order {order}, options pins {pinned}")
 
     home, setup = c.read(rebrand.HOME), c.read(SETUP_DART)
     panel = c.read("flutter/lib/desktop/kit/password.dart")
     dart_opt = re.search(r"const kBoringPasswordGenerated = '([^']+)';", panel)
     make = fn_body(panel, "  Future<void> _make() async {") or ""
-    at = setup.find("List<_Screen> _screensFor(SetupPlatform p, {bool passwordOnly = false}) => [")
-    screens = re.sub(r"\s+", " ", setup[at:setup.find("];", at) + 2]) if at >= 0 else ""
+    save = fn_body(panel, "  Future<void> _save() async {") or ""
     why = []
-    if not (rebrand.PASSWORD_SETUP_INIT in home and rebrand.PASSWORD_SETUP_BRANCH in home
-            and home.find(rebrand.PASSWORD_SETUP_BRANCH) < home.find("    if ((isMacOS || isWindows) && _boringSetup) {\n")):
-        why.append("the home page doesn't open Setup's password step for a computer with no password made here")
+    if "_boringPasswordSetup" in home or "passwordOnly: true" in home:
+        why.append("Home still opens Setup's password step alone (1.8.0 ticket 09)")
     if not (dart_opt and opt and dart_opt.group(1) == opt.group(1)):
         why.append("the Dart marker isn't the service's")
     if "generatePassword: () => bind.mainGeneratePermanentPassword()," not in home or "passwordOnly: passwordOnly," not in home:
         why.append("Setup doesn't run the generator")
-    if "if (!passwordOnly) ...[" not in screens or not screens.endswith("], _Screen.password, ];"):
-        why.append("the password-only run isn't Setup's own password step")
     if not 0 <= make.find("final pass = await widget.generate();") < make.find("_step = _Step.shown;") \
             or "if (pass.isEmpty) {" not in make:
         why.append("the panel doesn't show the generated password once, or shows a refusal as a password")
+    if not 0 <= save.find("final why = await widget.setTyped(pass);") < save.find("_step = _Step.saved;") \
+            or "if (why.isNotEmpty) {" not in save:
+        why.append("the panel takes a typed password the service refused")
     if "_Step.confirm" not in (fn_body(panel, "  Widget build(BuildContext context) {") or ""):
         why.append("replacing a password doesn't ask first")
-    c.fact("1.8.0 first launch: a computer with no password made here gets Setup's password step alone, which "
-           "runs the generator (asking first if a password is set) and shows it once (ticket 09)",
+    c.fact("no forced password screen on launch; Setup and Settings take a typed password or Generate one, show a "
+           "generated one once, and ask before replacing (1.8.1 decision 2)",
            not why, "; ".join(why))
+
+
+def v181_checks(c):
+    """1.8.1: the lockout's words match on both ends, a refused Machine-ID session says why and stays
+    on screen, and Home says when the background service is down (Mac)."""
+    lock = c.read("src/password_lock.rs")
+    client = c.read("src/client.rs")
+    locked = re.search(r'pub const LOCKED_ERROR: &str = "([^"]+)";', lock)
+    c.fact("a locked Target tells the Controller in plain words; a 1.8.1 Controller waits for Allow (1.8.1 decision 3)",
+           locked is not None and locked.group(1) == rebrand.LOCKED_WORDS
+           and rebrand.PASSWORD_LOCKED in client and rebrand.LOCKED_MAP + rebrand._LOGIN_MAP in client
+           and "30 minutes" in rebrand.LOCKED_WORDS,
+           f"service words {locked and locked.group(1)!r}")
+
+    io = c.read(rebrand.IO_LOOP)
+    retry = fn_body(client, "pub fn check_if_retry(msgtype: &str, title: &str, text: &str, retry_for_relay: bool) -> bool {") or ""
+    c.fact("a refused Machine-ID session says why, stays on screen (no auto-retry), and its close reason names it "
+           "(1.8.1)",
+           rebrand.REFUSE_UNVERIFIED in io and 'msgbox("error", "Connection Error", why' not in io
+           and f'pub(crate) const BORING_REFUSED_TITLE: &str = "{rebrand.REFUSED_TITLE}";' in client
+           and 'title == "Connection Error"' in retry and rebrand.REFUSED_TITLE != "Connection Error"
+           and "self.send_close_reason(&mut peer, crate::client::boring_close_reason(why)).await;" in io)
+
+    home = c.read(rebrand.HOME)
+    mac = c.read("flutter/lib/desktop/kit/mac_home.dart")
+    script = c.read("src/platform/privileges_scripts/install-update.sh")
+    move = strip_tests_and_comments(c.read("libs/base/src/bundle_move.rs"))
+    repair = script[script.find('if [ "${1:-}" = --repair ]; then'):]
+    repair = repair[:repair.find("\nfi\n")]
+    why = []
+    notices = home.find("ServiceDownNotice(isDown: boringServiceDown, start: boringStartService),")
+    if not 0 <= notices < home.find("AccessSummary(checks: boringAccessChecks()),", notices):
+        why.append("Home doesn't say the service is down ahead of the switches")
+    if "reachable: boringReachable," not in home or "hostedOn" in home + mac:
+        why.append("the Machine ID sheet doesn't wait for the Hosted servers to have this computer")
+    if "if (_reachable == false) {" not in mac or "machineIdOfflineWords(one)" not in mac:
+        why.append("the Machine ID shows while this computer can't be reached")
+    steps = [repair.find(n) for n in ('lock_bundle "$APP"', "xattr -dr com.apple.quarantine", "--write-plists",
+                                      'launchctl bootout "system/$SERVICE_LABEL"', 'job_up "system/$SERVICE_LABEL"',
+                                      "agent_out", "agent_in", 'job_up "gui/$CONSOLE_UID/$AGENT_LABEL"',
+                                      '[ -z "$down" ] || exit 1')]
+    if -1 in steps or steps != sorted(steps):
+        why.append(f"--repair doesn't lock, unquarantine, rewrite, restart and check both jobs in order {steps}")
+    if '" --repair" with prompt' not in move or "pub fn repair() -> bool {" not in move \
+            or "pub fn main_boring_repair_service() -> bool {" not in c.read("src/flutter_ffi.rs"):
+        why.append("no admin repair reachable from the app")
+    c.fact("Home says when the background service is down, with one Start it button (one admin prompt: bundle "
+           "root's, quarantine off, both jobs reinstalled and checked), and shows the Machine ID only while the "
+           "Hosted servers have this computer (1.8.1)", not why, "; ".join(why))
 
 
 def our_code(c):
@@ -2881,6 +2966,7 @@ def run_checks(root):
     stored_controller_key_checks(c)
     review_v18_checks(c)
     first_launch_checks(c)
+    v181_checks(c)
     config_kept_checks(c, cfg)
 
     # sync, NAT test, updater

@@ -63,6 +63,7 @@ CHECK = HERE / "check.py"
 WHITELIST_FIRST = "a whitelist the buyer sets is still checked first on incoming connections"
 REMOTE_CONFIG = "allow-remote-config-modification locked off (a UI hint; the session guard holds the settings)"
 HBB = rebrand.HBB
+INSTALL_SH = "src/platform/privileges_scripts/install-update.sh"
 PROTOCOL = "protocol files are upstream's plus our two LoginRequest fields (boring/protocol.sha256)"
 
 
@@ -1059,11 +1060,14 @@ class RebrandSeam(unittest.TestCase):
     # --- ticket 05: permanent password only ---------------------------------------
     PERMANENT_ONLY = "one-time password off: only the permanent password is accepted"
     NO_PASSWORD = "no Unattended Password: no unattended access, only Allow on the Target, for that session only"
-    THROTTLED = "wrong passwords are still throttled before and after every password check"
+    THROTTLED = ("wrong passwords are still throttled before and after every password check, and 5 wrong in 15 "
+                 "minutes stop password logins to this Target for 30 (1.8.1 decision 3)")
     IPC_GUARDED = "a remote session can't change the password, PIN or security options"
     GENERATOR = "generated password: OS RNG, 16+ characters, no look-alike characters, wired to Set Password"
     SYNC_GUARDED = "a remote session can't replace the whole config (Data::SyncConfig refused)"
-    TYPED_16 = "a typed password needs 16+ characters; Generate (Reset once set) is the main action"
+    TYPED = ("a typed password counts like a generated one once it has 12+ characters, a letter and a digit, isn't "
+             "trivially weak and doesn't hold the Machine ID; the service checks it on every path; Generate stays "
+             "(1.8.1 decision 2)")
     SHOWN_ONCE = "the new password closes only on I've saved it, and Reset asks before replacing"
     CLIPBOARD = "a copied password leaves the clipboard after a minute"
     ONE_TIME_LABEL = "one-time password label hidden when it is off (desktop and mobile)"
@@ -1073,14 +1077,14 @@ class RebrandSeam(unittest.TestCase):
         self.rebrand()
         r = run(CHECK, self.root)
         for fact in (self.PERMANENT_ONLY, self.NO_PASSWORD, self.THROTTLED, self.IPC_GUARDED, self.GENERATOR,
-                     REMOTE_CONFIG, self.SYNC_GUARDED, self.TYPED_16, self.SHOWN_ONCE, self.CLIPBOARD,
+                     REMOTE_CONFIG, self.SYNC_GUARDED, self.TYPED, self.SHOWN_ONCE, self.CLIPBOARD,
                      self.ONE_TIME_LABEL, self.UI_KEYS):
             self.assertIn(f"PASS {fact}", r.stdout)
 
     def test_password_lock_facts_fail_on_clean_upstream_tree(self):
         r = run(CHECK, self.root)
         for fact in (self.PERMANENT_ONLY, self.NO_PASSWORD, self.IPC_GUARDED, self.GENERATOR, self.SYNC_GUARDED,
-                     self.TYPED_16, self.SHOWN_ONCE, self.ONE_TIME_LABEL, self.UI_KEYS):
+                     self.TYPED, self.SHOWN_ONCE, self.ONE_TIME_LABEL, self.UI_KEYS):
             self.assertIn(f"FAIL {fact}", r.stdout)
 
     def test_both_passwords_allowed_fails_check(self):
@@ -1132,8 +1136,8 @@ class RebrandSeam(unittest.TestCase):
         self.edit("src/server/connection.rs",
                   "                let (failure, res) = self.check_failure(0).await;\n"
                   "                if !res {\n                    return true;\n                }\n"
-                  "                if !self.validate_password(",
-                  "                let failure = ((0, 0, 0), 0);\n                if !self.validate_password(")
+                  + rebrand.LOCKOUT_GATE + "                if !self.validate_password(",
+                  "                let failure = ((0, 0, 0), 0);\n" + rebrand.LOCKOUT_GATE + "                if !self.validate_password(")
         self.assert_check_fails(self.THROTTLED)
 
     def test_failed_password_not_counted_fails_check(self):
@@ -1214,9 +1218,49 @@ class RebrandSeam(unittest.TestCase):
         self.assert_check_fails(self.SYNC_GUARDED)
 
     def test_short_typed_password_fails_check(self):
+        # 1.8.0 asked 16+ here; 1.8.1 decision 2 is 12+ (rewritten, not dropped).
         self.rebrand()
-        self.edit(rebrand.HOME, "MinCharactersValidationRule(16)", "MinCharactersValidationRule(8)")
-        self.assert_check_fails(self.TYPED_16)
+        self.edit(rebrand.HOME, "MinCharactersValidationRule(12)", "MinCharactersValidationRule(8)")
+        self.assert_check_fails(self.TYPED)
+
+    def test_daemon_taking_a_weak_typed_password_fails_check(self):
+        self.rebrand()
+        self.edit("src/ipc.rs", rebrand.TYPED_GUARD, "")
+        self.assert_check_fails(self.TYPED)
+
+    def test_typed_rules_without_the_machine_id_check_fails_check(self):
+        self.rebrand()
+        self.edit("src/password_lock.rs", "    if !machine_id.is_empty() && squeezed.contains(machine_id) {\n",
+                  "    if false {\n")
+        self.assert_check_fails(self.TYPED)
+
+    def test_set_password_dialog_skipping_the_rules_fails_check(self):
+        self.rebrand()
+        self.edit(rebrand.HOME, "          : await bind.mainSetTypedPermanentPassword(password: pass);\n",
+                  "          : ((await bind.mainSetPermanentPasswordWithResult(password: pass)) ? '' : 'Failed');\n")
+        self.assert_check_fails(self.TYPED)
+
+    def test_lockout_dropped_from_the_password_check_fails_check(self):
+        self.rebrand()
+        self.edit(self.CONN_PW, rebrand.LOCKOUT_GATE, "")
+        self.assert_check_fails(self.THROTTLED)
+
+    def test_wrong_password_not_counted_toward_the_lockout_fails_check(self):
+        self.rebrand()
+        self.edit(self.CONN_PW, rebrand.LOCKOUT_COUNT, "")
+        self.assert_check_fails(self.THROTTLED)
+
+    def test_always_ask_ignoring_the_lockout_fails_check(self):
+        self.rebrand()
+        self.edit(self.CONN_PW, "                if crate::password_lock::password_locked() {\n"
+                                "                    self.update_failure_with_scope(failure, false, 0, FailureScope::Default);\n"
+                                "                    self.send_login_error(crate::password_lock::LOCKED_NO_ALLOW).await;\n",
+                  "                if false {\n"
+                  "                    self.update_failure_with_scope(failure, false, 0, FailureScope::Default);\n"
+                  "                    self.send_login_error(crate::password_lock::LOCKED_NO_ALLOW).await;\n")
+        self.assert_check_fails(self.THROTTLED)
+
+    CONN_PW = "src/server/connection.rs"
 
     def test_new_password_closing_on_escape_fails_check(self):
         self.rebrand()
@@ -1250,9 +1294,10 @@ class RebrandSeam(unittest.TestCase):
 
     # --- ticket 06 on 1.7's one Trusted list (option B: the Controller proves its key) ----------
     APPROVE_LOCKED = "new Controllers need the password and Allow on the Target (approve mode locked, ask can't hide)"
-    TRUST_GATE = "a right password waits for Allow on the Target unless a Trusted Controller shows its token or key"
+    TRUST_GATE = ("the right password lets a Controller in with nobody at the Target, one never seen before included; "
+                  "only one found removed still waits for Allow (1.8.1 decision 3)")
     ACCEPT_GATED = ("Allow only counts for a login waiting on it, and stores a Controller only after its password, "
-                    "with no other session open")
+                    "with no other session open; the right password stores a new one by itself (1.8.1)")
     SWAP = "a new login on a connection waiting on Allow ends it (the click can't land on another login)"
     NO_DEAD_ACCEPT = "no Allow prompt for a login without the right password (empty or wrong)"
     LOGON_SITES = "exactly six ways into a session, each gated or explained"
@@ -1293,11 +1338,26 @@ class RebrandSeam(unittest.TestCase):
         self.edit(self.CONN, rebrand.TRUST_GATE, "")
         self.assert_check_fails(self.TRUST_GATE)
 
-    def test_trust_gate_that_lets_the_ask_through_fails_check(self):
+    def test_trust_gate_that_lets_a_removed_controller_in_by_password_fails_check(self):
+        # 1.8.0's test_trust_gate_that_lets_the_ask_through_fails_check, rewritten for decision 3: the
+        # gate now holds back only a removed Controller, and switching it off must still fail.
         self.rebrand()
-        self.edit(self.CONN, "                    if !self.boring_trust.skips_click() {\n",
-                  "                    if false && !self.boring_trust.skips_click() {\n")
+        self.edit(self.CONN, "                    if self.boring_trust.waits_after_password() {\n",
+                  "                    if false && self.boring_trust.waits_after_password() {\n")
         self.assert_check_fails(self.TRUST_GATE)
+
+    def test_a_new_controller_held_for_allow_after_the_password_fails_check(self):
+        # 1.8.1 decision 3: the right password alone lets a Controller never seen before in.
+        self.rebrand()
+        self.edit(self.TRUST_RS, "    pub fn waits_after_password(&self) -> bool {\n        self.removed_key().is_some()\n",
+                  "    pub fn waits_after_password(&self) -> bool {\n        !self.skips_click()\n")
+        self.assert_check_fails(self.TRUST_GATE)
+
+    def test_the_password_not_storing_a_new_controller_fails_check(self):
+        self.rebrand()
+        self.edit(self.TRUST_RS, "        let by_password = how == SignIn::UnattendedPassword && self.password_right;\n",
+                  "        let by_password = false;\n")
+        self.assert_check_fails(self.ACCEPT_GATED)
 
     def test_any_key_skipping_allow_fails_check(self):
         self.rebrand()
@@ -1329,9 +1389,11 @@ class RebrandSeam(unittest.TestCase):
         self.edit(self.TRUST_RS, "self.may_remember = password_right && others == 0;", "self.may_remember = password_right;")
         self.assert_check_fails(self.ACCEPT_GATED)
 
-    def test_password_alone_storing_a_new_controller_fails_check(self):
+    def test_any_sign_in_storing_a_new_controller_fails_check(self):
+        # was test_password_alone_storing_a_new_controller_fails_check: 1.8.1 decision 3 lets the right
+        # password store one, but only Allow or that password, never a one-time code or a recent session.
         self.rebrand()
-        self.edit(self.TRUST_RS, "        if how != SignIn::Allowed {\n            self.pending = None;",
+        self.edit(self.TRUST_RS, "        if how != SignIn::Allowed && !by_password {\n            self.pending = None;",
                   "        if how == SignIn::ThisSessionOnly {\n            self.pending = None;")
         self.assert_check_fails(self.ACCEPT_GATED)
 
@@ -2011,58 +2073,55 @@ class RebrandSeam(unittest.TestCase):
 
     CONN_RS = "src/server/connection.rs"
 
-    # --- ticket 09: 1.8.0 first launch sets a Permanent password ---------------------
-    HOSTED_GATE = ("no app-generated Permanent password, no Hosted servers: the Target registers its Machine ID "
-                   "only once the generator's marker is set; Direct IP keeps listening (ticket 09)")
-    MARKER = ("only an app-generated password sets the Hosted marker: the daemon writes it with the password, "
-              "any other password write clears it, and no Options write or remote session sets it (ticket 09)")
-    TICK = "a live Hosted registration ends within a tick once the generated password is gone, whatever removed it (ticket 09)"
+    # --- 1.8.1 decision 1: every Target on the Hosted servers from first launch -------------------
+    # Rewritten from 1.8.0's ticket 09 tests (a generated password before Hosted access): the gate
+    # is gone, so these now fail any gate that comes back.
+    HOSTED = ("every Target registers its Machine ID with the Hosted servers from first launch, password or not; "
+              "Direct IP keeps listening (1.8.1 decision 1)")
+    MARKER = ("the generated-password marker and the lockout are the daemon's alone: it sets the marker with a generated "
+              "password, any other password write clears it, and no Options write or remote session sets or clears "
+              "either (tickets 09, 1.8.1)")
     LOCK = "src/password_lock.rs"
+    MED = "src/rendezvous_mediator.rs"
 
-    def test_hosted_gate_facts_pass_after_rebrand(self):
+    def test_hosted_facts_pass_after_rebrand(self):
         self.rebrand()
         r = run(CHECK, self.root)
-        for fact in (self.HOSTED_GATE, self.MARKER, self.TICK):
+        for fact in (self.HOSTED, self.MARKER):
             self.assertIn(f"PASS {fact}", r.stdout)
 
-    def test_hosted_gate_facts_fail_on_clean_upstream_tree(self):
-        r = run(CHECK, self.root)
-        for fact in (self.HOSTED_GATE, self.MARKER, self.TICK):
-            self.assertIn(f"FAIL {fact}", r.stdout)
+    def test_marker_fact_fails_on_clean_upstream_tree(self):
+        self.assertIn(f"FAIL {self.MARKER}", run(CHECK, self.root).stdout)
 
-    def test_registering_without_a_password_fails_check(self):
+    def test_registration_gated_on_a_password_fails_check(self):
+        # was test_registering_without_a_password_fails_check / test_gate_on_any_password_fails_check
         self.rebrand()
-        self.edit("src/rendezvous_mediator.rs", rebrand.HOSTED_GATE, "                let servers = Config::get_rendezvous_servers();\n")
-        self.assert_check_fails(self.HOSTED_GATE)
+        self.edit(self.MED, "                let servers = Config::get_rendezvous_servers();\n",
+                  "                let servers = if Config::has_permanent_password() {\n"
+                  "                    Config::get_rendezvous_servers()\n"
+                  "                } else {\n                    Vec::new()\n                };\n")
+        self.assert_check_fails(self.HOSTED)
 
-    def test_gate_on_any_password_fails_check(self):
-        # A 1.7.x typed password must not turn Hosted on (review M1).
+    def test_registration_gated_on_the_marker_fails_check(self):
+        # was test_gate_ignoring_the_marker_fails_check
         self.rebrand()
-        self.edit("src/rendezvous_mediator.rs", "crate::password_lock::hosted_on(),", "Config::has_permanent_password(),")
-        self.assert_check_fails(self.HOSTED_GATE)
+        self.edit(self.MED, "                let servers = Config::get_rendezvous_servers();\n",
+                  "                let servers = crate::password_lock::hosted_servers(Config::get_rendezvous_servers());\n")
+        self.assert_check_fails(self.HOSTED)
 
-    def test_gate_ignoring_the_marker_fails_check(self):
+    def test_a_tick_that_drops_the_registration_without_a_password_fails_check(self):
+        # was test_registration_kept_after_the_password_goes_fails_check
         self.rebrand()
-        self.edit(self.LOCK, '    marker == "Y" && has_password\n', "    has_password\n")
-        self.assert_check_fails(self.HOSTED_GATE)
-
-    def test_gate_helper_ignoring_the_password_fails_check(self):
-        self.rebrand()
-        self.edit(self.LOCK, "    if password_set {\n", "    if true {\n")
-        self.assert_check_fails(self.HOSTED_GATE)
+        self.edit(self.MED, "                    if SHOULD_EXIT.load(Ordering::SeqCst) {\n",
+                  "                    if !Config::has_permanent_password() || SHOULD_EXIT.load(Ordering::SeqCst) {\n")
+        self.assert_check_fails(self.HOSTED)
 
     def test_direct_ip_behind_the_password_gate_fails_check(self):
-        # The tailnet path keeps working while setup is pending: Direct IP is never gated.
+        # The tailnet path keeps working, password or not: Direct IP is never gated.
         self.rebrand()
-        med = "src/rendezvous_mediator.rs"
         spawn = "        tokio::spawn(async move {\n            direct_server(server_cloned).await;\n        });\n"
-        self.edit(med, spawn, "        if Config::has_permanent_password() {\n" + spawn + "        }\n")
-        self.assert_check_fails(self.HOSTED_GATE)
-
-    def test_registration_kept_after_the_password_goes_fails_check(self):
-        self.rebrand()
-        self.edit("src/rendezvous_mediator.rs", rebrand.TICK_EXIT, "")
-        self.assert_check_fails(self.TICK)
+        self.edit(self.MED, spawn, "        if Config::has_permanent_password() {\n" + spawn + "        }\n")
+        self.assert_check_fails(self.HOSTED)
 
     def test_typed_password_keeping_the_marker_fails_check(self):
         self.rebrand()
@@ -2079,6 +2138,11 @@ class RebrandSeam(unittest.TestCase):
         self.edit(self.LOCK, "    pin_option(&mut incoming, current, GENERATED_OPTION);\n", "")
         self.assert_check_fails(self.MARKER)
 
+    def test_lockout_clearable_through_options_fails_check(self):
+        self.rebrand()
+        self.edit(self.LOCK, "    pin_option(&mut incoming, current, LOCKOUT_OPTION);\n", "")
+        self.assert_check_fails(self.MARKER)
+
     def test_generator_using_the_typed_password_path_fails_check(self):
         self.rebrand()
         self.edit(self.LOCK, "send_generated(pw.clone())", "crate::ui_interface::set_permanent_password_with_result(pw.clone())")
@@ -2089,8 +2153,8 @@ class RebrandSeam(unittest.TestCase):
         self.edit(self.LOCK, "    if !generated_write_allowed(\n", "    if false && !generated_write_allowed(\n")
         self.assert_check_fails(self.MARKER)
 
-    SETUP_SCREEN = ("1.8.0 first launch: a computer with no password made here gets Setup's password step alone, "
-                    "which runs the generator (asking first if a password is set) and shows it once (ticket 09)")
+    SETUP_SCREEN = ("no forced password screen on launch; Setup and Settings take a typed password or Generate one, show a "
+                    "generated one once, and ask before replacing (1.8.1 decision 2)")
     PANEL = "flutter/lib/desktop/kit/password.dart"
 
     def test_setup_screen_fact_passes_after_rebrand(self):
@@ -2100,9 +2164,11 @@ class RebrandSeam(unittest.TestCase):
     def test_setup_screen_fact_fails_on_clean_upstream_tree(self):
         self.assertIn(f"FAIL {self.SETUP_SCREEN}", run(CHECK, self.root).stdout)
 
-    def test_setup_screen_not_wired_into_the_home_page_fails_check(self):
+    def test_home_forcing_the_password_step_fails_check(self):
+        # was test_setup_screen_not_wired_into_the_home_page_fails_check (1.8.0 forced the step; 1.8.1 must not)
         self.rebrand()
-        self.edit(rebrand.HOME, rebrand.PASSWORD_SETUP_BRANCH, "")
+        state = "  bool _boringSetup = false; // v1.7 t06: first launch shows Setup until it is finished\n"
+        self.edit(rebrand.HOME, state, "  bool _boringPasswordSetup = true;\n" + state)
         self.assert_check_fails(self.SETUP_SCREEN)
 
     def test_setup_without_the_generator_fails_check(self):
@@ -2113,7 +2179,7 @@ class RebrandSeam(unittest.TestCase):
 
     def test_replacing_a_password_without_asking_fails_check(self):
         self.rebrand()
-        self.edit(self.PANEL, "                        setState(() => _step = _Step.confirm);\n", "                        _make();\n")
+        self.edit(self.PANEL, "                _step = _Step.confirm;\n", "                _step = _Step.choose;\n")
         self.edit(self.PANEL, "      case _Step.confirm:\n", "      case _Step.saved when false:\n")
         self.assert_check_fails(self.SETUP_SCREEN)
 
@@ -2121,6 +2187,62 @@ class RebrandSeam(unittest.TestCase):
         self.rebrand()
         self.edit(self.PANEL, "    if (pass.isEmpty) {\n", "    if (pass == '\u0000') {\n")
         self.assert_check_fails(self.SETUP_SCREEN)
+
+    def test_a_typed_password_the_service_refused_taken_fails_check(self):
+        self.rebrand()
+        self.edit(self.PANEL, "    if (why.isNotEmpty) {\n", "    if (why == '\u0000') {\n")
+        self.assert_check_fails(self.SETUP_SCREEN)
+
+    # --- 1.8.1: the lockout's words, a refusal that stays, the service-down notice ---------------
+    LOCKED = "a locked Target tells the Controller in plain words; a 1.8.1 Controller waits for Allow (1.8.1 decision 3)"
+    REFUSED = ("a refused Machine-ID session says why, stays on screen (no auto-retry), and its close reason names it "
+               "(1.8.1)")
+    SERVICE = ("Home says when the background service is down, with one Start it button (one admin prompt: bundle "
+               "root's, quarantine off, both jobs reinstalled and checked), and shows the Machine ID only while the "
+               "Hosted servers have this computer (1.8.1)")
+
+    def test_v181_facts_pass_after_rebrand(self):
+        self.rebrand()
+        r = run(CHECK, self.root)
+        for fact in (self.LOCKED, self.REFUSED, self.SERVICE):
+            self.assertIn(f"PASS {fact}", r.stdout)
+
+    def test_v181_facts_fail_on_clean_upstream_tree(self):
+        r = run(CHECK, self.root)
+        for fact in (self.LOCKED, self.REFUSED, self.SERVICE):
+            self.assertIn(f"FAIL {fact}", r.stdout)
+
+    def test_locked_words_differing_between_the_ends_fails_check(self):
+        self.rebrand()
+        self.edit(self.LOCK, "If someone's there, they can click Allow.\";", "Try later.\";")
+        self.assert_check_fails(self.LOCKED)
+
+    def test_refusal_that_auto_retries_fails_check(self):
+        self.rebrand()
+        self.edit(rebrand.IO_LOOP, "self.handler.msgbox(\"error\", crate::client::BORING_REFUSED_TITLE, why, \"\");",
+                  "self.handler.msgbox(\"error\", \"Connection Error\", why, \"\");")
+        self.assert_check_fails(self.REFUSED)
+
+    def test_machine_id_shown_while_unreachable_fails_check(self):
+        self.rebrand()
+        self.edit("flutter/lib/desktop/kit/mac_home.dart", "    if (_reachable == false) {\n", "    if (false) {\n")
+        self.assert_check_fails(self.SERVICE)
+
+    def test_service_notice_behind_the_switches_fails_check(self):
+        self.rebrand()
+        notice = "              ServiceDownNotice(isDown: boringServiceDown, start: boringStartService),\n"
+        self.edit(rebrand.HOME, notice, "")
+        self.assert_check_fails(self.SERVICE)
+
+    def test_repair_leaving_quarantine_fails_check(self):
+        self.rebrand()
+        self.edit(INSTALL_SH, '  xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true\n', "")
+        self.assert_check_fails(self.SERVICE)
+
+    def test_repair_not_checking_the_jobs_fails_check(self):
+        self.rebrand()
+        self.edit(INSTALL_SH, '  [ -z "$down" ] || exit 1\n', "")
+        self.assert_check_fails(self.SERVICE)
 
     KEPT = ("the 1.8.0 Update keeps 1.7.x's config: same config dir and License key option, the update script "
             "never touches it, and nothing we add clears saved machines or settings (ticket 09)")
@@ -2469,8 +2591,9 @@ class RebrandSeam(unittest.TestCase):
 
     def test_access_fix_back_to_kickstart_only_fails_check(self):
         self.rebrand()
-        self.edit(rebrand.HOME, "    if (!await restartAgent(Process.run, await uid())) debugPrint('Access: --server still down');\n",
-                  "    await Process.run('launchctl', ['kickstart', '-k', 'gui/${await uid()}/$kAgentLabel']);\n")
+        self.edit(rebrand.HOME, "    if (!await restartAgent(Process.run, await uid()) && !await boringStartService()) {\n",
+                  "    await Process.run('launchctl', ['kickstart', '-k', 'gui/${await uid()}/$kAgentLabel']);\n"
+                  "    if (!await boringStartService()) {\n")
         self.assert_check_fails(AGENT_RESTART)
 
     def test_kit_restart_without_bootout_fails_check(self):

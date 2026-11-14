@@ -100,6 +100,39 @@ const OSA: &str = r#"on run argv
   do shell script (quoted form of item 1 of argv) & " --move-bundle" with prompt "Boring Remote needs your password to finish updating." with administrator privileges
 end run"#;
 
+/// 1.8.1: Home's "Start it". One admin prompt naming what it's for; the script path is quoted,
+/// never spliced.
+#[cfg(target_os = "macos")]
+const OSA_REPAIR: &str = r#"on run argv
+  do shell script (quoted form of item 1 of argv) & " --repair" with prompt "Boring Remote needs your password to start its background service." with administrator privileges
+end run"#;
+
+/// 1.8.1: the background service isn't running (a bundle dragged over an older one, quarantine,
+/// launchd holding a job at "spawn failed", never installed). One admin prompt runs the installed
+/// app's own `Resources/boring-install-update.sh --repair`: bundle root's, quarantine off, both
+/// plists rewritten, both jobs booted out and in. True once the script says both came up.
+/// Blocking: call off the UI thread.
+#[cfg(target_os = "macos")]
+pub fn repair() -> bool {
+    let script = Path::new(BUNDLE).join("Contents/Resources/boring-install-update.sh");
+    if !script.exists() {
+        log::warn!("service repair: no {}", script.display());
+        return false;
+    }
+    log::info!("repairing the background service");
+    match std::process::Command::new("osascript").arg("-e").arg(OSA_REPAIR).arg(&script).output() {
+        Ok(out) if out.status.success() => true,
+        Ok(out) => {
+            log::warn!("service repair: {}", String::from_utf8_lossy(&out.stderr).trim());
+            false
+        }
+        Err(e) => {
+            log::warn!("service repair: {e}");
+            false
+        }
+    }
+}
+
 /// Call once the main window is up. `support_dir` holds install-update.sh's `update-pending`:
 /// a 1.6.x update's rollback watchdog owns the bundle until it drops that file. `quit` ends
 /// this app when it ran from the old path (the script reopens it from the new one).

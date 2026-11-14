@@ -107,18 +107,33 @@ UI_KEYS = [
 MACHINE_ID_LABEL = "Machine ID"  # the Target's ID on its home page (ticket 07, glossary)
 # A Machine-ID connection that didn't verify the Target against the baked server key (ticket 07).
 UNVERIFIED = "Couldn't verify this machine through the Boring Remote servers, so it wasn't connected."
+# 1.8.1: the title on that message (and on a changed identity): not "Connection Error", which retries.
+REFUSED_TITLE = "Not connected"
 # Ticket 08: the Hosted-down error (src/connect_plan.rs HOSTED_DOWN).
 HOSTED_DOWN = ("Can't reach the Boring Remote servers (rs.theboringremote.com). Check this computer's internet"
                " connection, or connect by Tailscale name or IP.")
 PATH_KEYS = [HOSTED_DOWN]
-LANG_KEYS = CONNECT_ERROR_KEYS + [MACHINE_ID_LABEL, UNVERIFIED] + UI_KEYS + PATH_KEYS
+LANG_KEYS = CONNECT_ERROR_KEYS + [MACHINE_ID_LABEL, UNVERIFIED, REFUSED_TITLE] + UI_KEYS + PATH_KEYS
 # English shows these keys as they are, so en.rs doesn't list them (AGENTS.md, Localization).
-NOT_IN_EN = [MACHINE_ID_LABEL, UNVERIFIED] + PATH_KEYS
+NOT_IN_EN = [MACHINE_ID_LABEL, UNVERIFIED, REFUSED_TITLE] + PATH_KEYS
 # Goes in src/client.rs before `impl Client` (ADR 0005, tickets 07 and 08).
 MACHINE_ID_HELPERS = f"""
 // boring-remote (1.8): a Machine ID (digits only) is the one thing the Hosted servers carry; any
 // other name or address is 1.7's Direct Link (`_start`).
 pub(crate) const BORING_UNVERIFIED: &str = "{UNVERIFIED}";
+/// 1.8.1: the title a refused Machine-ID session's message carries. Not upstream's "Connection
+/// Error", which retries on its own (check_if_retry): the message flashed and the window looked
+/// like it closed for no reason.
+pub(crate) const BORING_REFUSED_TITLE: &str = "{REFUSED_TITLE}";
+
+/// 1.8.1: the close reason the Target's log shows for that refusal.
+pub(crate) fn boring_close_reason(why: &str) -> &'static str {{
+    if why == BORING_UNVERIFIED {{
+        "boring-remote: Target not verified by the Hosted servers"
+    }} else {{
+        "boring-remote: Target identity changed since this Controller pinned it"
+    }}
+}}
 
 /// A Machine ID the Hosted servers issue: digits only. Never an address, a name or id@server.
 pub(crate) fn boring_is_machine_id(peer: &str) -> bool {{
@@ -930,6 +945,12 @@ T04_ALWAYS_ASK = (
     "                if !res {\n"
     "                    return true;\n"
     "                }\n"
+    "                // 1.8.1 (decision 3): password logins stopped here; Allow can't let this one in.\n"
+    "                if crate::password_lock::password_locked() {\n"
+    "                    self.update_failure_with_scope(failure, false, 0, FailureScope::Default);\n"
+    "                    self.send_login_error(crate::password_lock::LOCKED_NO_ALLOW).await;\n"
+    "                    return true;\n"
+    "                }\n"
     "                if self.validate_password(allow_logon_screen_password)\n"
     "                    && self.conn_audit_primary_auth == ConnAuditPrimaryAuth::PermanentPassword\n"
     "                {\n"
@@ -941,6 +962,7 @@ T04_ALWAYS_ASK = (
     "                    self.try_start_cm(lr.my_id, lr.my_name, self.authorized);\n"
     "                } else {\n"
     "                    self.update_failure_with_scope(failure, false, 0, FailureScope::Default);\n"
+    "                    crate::password_lock::password_failed(); // 1.8.1: counts toward this Target's lockout\n"
     "                    self.check_update_temporary_password(false);\n"
     "                    self.send_login_error(crate::client::LOGIN_MSG_PASSWORD_WRONG)\n"
     "                        .await;\n"
@@ -1460,15 +1482,17 @@ MAC_HOME_METHOD = (
     "          builder: (context, _) => MacHome(\n"
     "            macs: usedBefore(),\n"
     "            tailscaleAddress: thisTailscaleAddress,\n"
-    "            // 1.8 (ADR 0005): this computer's Machine ID, and whether the Hosted servers know it yet.\n"
+    "            // 1.8 (ADR 0005): this computer's Machine ID; 1.8.1: shown once the Hosted servers have it now.\n"
     "            machineId: () => bind.mainGetMyId(),\n"
-    "            hostedOn: bind.mainGetOptionSync(key: kBoringPasswordGenerated) == 'Y',\n"
+    "            reachable: boringReachable,\n"
     "            lan: lanMacs.macs,\n"
     "            discover: () => bind.mainDiscover(),\n"
     "            onConnect: (t) => connect(context, t),\n"
     "            // boring-remote (v1.7 t29): File Transfer alone, same dial and trust as a session.\n"
     "            onTransferFiles: (t) => connect(context, t, isFileTransfer: true),\n"
     "            notices: [\n"
+    "              // 1.8.1: the background service down comes first, so a failing switch can't hide it.\n"
+    "              ServiceDownNotice(isDown: boringServiceDown, start: boringStartService),\n"
     "              AccessSummary(checks: boringAccessChecks()), // v1.7 t17: not ready yet, and its Fix\n"
     "              // 1.8 (review-v18 S4): the Hosted servers say another device holds this Machine ID.\n"
     "              if (bind.mainGetOptionSync(key: kBoringIdConflict) == 'Y') const MachineIdConflictNotice(),\n"
@@ -1865,9 +1889,9 @@ SIMPLE_SETTINGS_METHOD = (
     "          macName: name.isNotEmpty ? name : Platform.localHostname.replaceAll('.local', ''),\n"
     "          onRename: (n) => bind.mainSetOption(key: nameKey, value: n),\n"
     "          passwordSet: bind.mainGetCommonSync(key: 'permanent-password-set') == 'true',\n"
-    "          // 1.8 ticket 05: the service makes the password; Replace can remove every Trusted Controller.\n"
-    "          passwordGenerated: bind.mainGetOptionSync(key: kBoringPasswordGenerated) == 'Y',\n"
+    "          // 1.8.1 decision 2: typed or made by the service; Replace can remove every Trusted Controller.\n"
     "          generatePassword: () => bind.mainGeneratePermanentPassword(),\n"
+    "          setPassword: (p) => bind.mainSetTypedPermanentPassword(password: p),\n"
     "          removeTrusted: () async {\n"
     "            final error = trustEditError(await bind.boringTrustEdit(edit: jsonEncode({'op': 'remove_all'})));\n"
     "            if (error != null) debugPrint('Settings: remove every Trusted Controller: $error');\n"
@@ -2352,9 +2376,9 @@ T06_SETUP_PAGE = (
     "          launchUrl(Uri.parse(url));\n"
     "        },\n"
     "        passwordSet: bind.mainGetCommonSync(key: 'permanent-password-set') == 'true',\n"
-    "        // 1.8 tickets 05, 09: the service makes the password; a computer set up before gets this step alone.\n"
-    "        passwordGenerated: bind.mainGetOptionSync(key: kBoringPasswordGenerated) == 'Y',\n"
+    "        // 1.8.1 decision 2: type your own or the service makes one.\n"
     "        generatePassword: () => bind.mainGeneratePermanentPassword(),\n"
+    "        setPassword: (p) => bind.mainSetTypedPermanentPassword(password: p),\n"
     "        passwordOnly: passwordOnly,\n"
     "        startStep: setupStartStep(bind.mainGetLocalOption(key: kSetupStepOption), screens),\n"
     "        // v1.7 t21: a welcome on first launch only; Ready is Settings' Access line, green when it is.\n"
@@ -2872,6 +2896,33 @@ T17_ACCESS_CHECKS = (
     "  if (up && !await restartAgent(Process.run, await _boringUidNow())) debugPrint('Access: --server still down');\n"
     "  return ok;\n"
     "}\n"
+    "// 1.8.1: Remote access is on but the background service isn't serving: its launchd jobs aren't\n"
+    "// installed, launchd doesn't run the agent (a bundle dragged over an older one, quarantine, spawn\n"
+    "// failed), or --server doesn't answer for itself. Home says so with one Start it button.\n"
+    "Future<bool> boringServiceDown() async {\n"
+    "  if (!isMacOS || mainGetBoolOptionSync(kOptionStopService)) return false;\n"
+    "  if (!bind.mainIsInstalledDaemon(prompt: false)) return true;\n"
+    "  final up = await Process.run('launchctl', ['print', 'gui/${await _boringUidNow()}/$kAgentLabel'])\n"
+    "      .then((r) => r.exitCode == 0 && agentRunning('${r.stdout}'))\n"
+    "      .catchError((_) => false);\n"
+    "  return !up || !await boringServeWatch.answering();\n"
+    "}\n"
+    "// One admin prompt (base::bundle_move::repair: install-update.sh --repair), then a fresh look.\n"
+    "Future<bool> boringStartService() async {\n"
+    "  final ok = await bind.mainBoringRepairService();\n"
+    "  boringServeWatch.forget();\n"
+    "  return ok && !await boringServiceDown();\n"
+    "}\n"
+    "// 1.8.1: other computers can reach this one by Machine ID now: its service serves and the Hosted\n"
+    "// servers have it (status 1, from --server over IPC).\n"
+    "Future<bool> boringReachable() async {\n"
+    "  if (await boringServiceDown()) return false;\n"
+    "  try {\n"
+    "    return (jsonDecode(await bind.mainGetConnectStatus()) as Map<String, dynamic>)['status_num'] == 1;\n"
+    "  } catch (_) {\n"
+    "    return false;\n"
+    "  }\n"
+    "}\n"
     "List<AccessCheck> boringAccessChecks() {\n"
     "  Future<bool> listening() => Socket.connect('127.0.0.1', kDirectLinkPort, timeout: const Duration(seconds: 1))\n"
     "      .then((s) {\n"
@@ -2881,7 +2932,14 @@ T17_ACCESS_CHECKS = (
     "  bool stopped() => mainGetBoolOptionSync(kOptionStopService);\n"
     "  Future<void> turnOn() async {\n"
     "    if (stopped()) await mainSetBoolOption(kOptionStopService, false);\n"
-    "    if (!bind.mainIsInstalledDaemon(prompt: false)) bind.mainIsInstalledDaemon(prompt: true);\n"
+    "    if (!bind.mainIsInstalledDaemon(prompt: false)) {\n"
+    "      // 1.8.1 (Mac): the repair installs both jobs, strips quarantine and checks they came up.\n"
+    "      if (isMacOS) {\n"
+    "        await boringStartService();\n"
+    "      } else {\n"
+    "        bind.mainIsInstalledDaemon(prompt: true);\n"
+    "      }\n"
+    "    }\n"
     "  }\n"
     "  final on = AccessCheck(\n"
     "      label: AccessWords.on,\n"
@@ -2915,7 +2973,10 @@ T17_ACCESS_CHECKS = (
     "  // kickstart, and bootout + bootstrap when launchd holds the job at spawn failed (kit/access.dart).\n"
     "  Future<void> startAgent() async {\n"
     "    await turnOn();\n"
-    "    if (!await restartAgent(Process.run, await uid())) debugPrint('Access: --server still down');\n"
+    "    // 1.8.1: still down as the user: the admin repair (bootout + bootstrap of both jobs, quarantine off).\n"
+    "    if (!await restartAgent(Process.run, await uid()) && !await boringStartService()) {\n"
+    "      debugPrint('Access: --server still down');\n"
+    "    }\n"
     "  }\n"
     "  void pane(String url) {\n"
     "    boringServeWatch.forget(); // t31: a Fix click gets --server another try\n"
@@ -4152,9 +4213,12 @@ PATCHES += [
      "import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';\n"
      "import 'package:flutter_hbb/desktop/widgets/generated_password.dart';\n",
      "generated password import (home)"),
+    (HOME, "    UppercaseValidationRule(),\n    LowercaseValidationRule(),\n",
+     "    // boring-remote (1.8.1, decision 2): a letter and a digit; the service checks letters and the rest\n",
+     "typed password: a letter, either case"),
     (HOME, "    MinCharactersValidationRule(8),\n",
-     "    MinCharactersValidationRule(16), // boring-remote: typed passwords 16+ (ticket 05)\n",
-     "typed password needs 16+ characters"),
+     "    MinCharactersValidationRule(12), // boring-remote (1.8.1, decision 2): typed passwords 12+\n",
+     "typed password needs 12+ characters"),
     (HOME, "          onPressed: canSubmit ? submit : null,\n        );\n",
      "          onPressed: canSubmit ? submit : null,\n          isOutline: true,\n        );\n",
      "OK is the secondary action; Generate/Reset is the main one"),
@@ -4178,16 +4242,17 @@ PATCHES += [
 # the Controller signs each login with its own key over this connection's challenge, the Target's
 # Machine ID and its own ID (SIGN_LOGIN, two LoginRequest fields in PROTO_PATCH), only over a stream
 # it verified as that Machine ID; the Target finds the entry by that key (T04_PROVE, in
-# T04_TRUSTED_SKIP) on the Hosted path, where there is no token. A new Controller needs Allow even
-# with the right password (TRUST_GATE); Allow stores it only after that password, with no other
-# session open (ACCEPT_GATE). A known ID alone never skips the ask.
+# T04_TRUSTED_SKIP) on the Hosted path, where there is no token. 1.8.1 (owner decision 3): the right
+# password lets a new Controller in with nobody here and stores it (TRUST_GATE); only a removed one
+# still waits for Allow after it. Allow stores one only after that password, with no other session
+# open (ACCEPT_GATE). A known ID alone never skips the ask.
 TRUST_GATE = (
-    "                    // boring-remote (1.8, ticket 06): a new Controller also needs Allow on this\n"
-    "                    // computer, even with the right password; only a Trusted Controller's proven key\n"
-    "                    // skips it (base::trust). Every ask counts against this IP's failure budget.\n"
-    "                    // Nobody answers: the login times out.\n"
+    "                    // boring-remote (1.8.1, owner decision 3): the right password lets a Controller in\n"
+    "                    // with nobody here, one never seen before included (Admission::approve then\n"
+    "                    // stores it as Trusted). Only one found removed still waits for Allow: Remove is\n"
+    "                    // not undone by the password. That ask counts against this IP's failure budget.\n"
     "                    self.boring_trust.unattended_password_right();\n"
-    "                    if !self.boring_trust.skips_click() {\n"
+    "                    if self.boring_trust.waits_after_password() {\n"
     "                        self.update_failure_with_scope(failure, false, 0, FailureScope::Default);\n"
     "                        self.boring_trust.wait_for_allow(true);\n"
     + _click_wait(24) +
@@ -4281,9 +4346,13 @@ REFUSE_UNVERIFIED = (
     "                } else {\n"
     "                    None\n"
     "                };\n"
+    "                // 1.8.1: said once and left on screen. Upstream's \"Connection Error\" title would\n"
+    "                // auto-retry (check_if_retry), so the message flashed and the session looked like it\n"
+    "                // closed by itself. The reason rides the close too, so the Target's log says it.\n"
     "                if let Some(why) = boring_refused {\n"
-    '                    self.handler.msgbox("error", "Connection Error", why, "");\n'
-    '                    self.send_close_reason(&mut peer, "").await;\n'
+    '                    log::warn!("{}: refused: {}", self.handler.get_id(), why);\n'
+    '                    self.handler.msgbox("error", crate::client::BORING_REFUSED_TITLE, why, "");\n'
+    '                    self.send_close_reason(&mut peer, crate::client::boring_close_reason(why)).await;\n'
     "                    if kcp.is_some() {\n"
     "                        tokio::time::sleep(KCP_CLOSE_REASON_FLUSH_DELAY).await;\n"
     "                    }\n"
@@ -4345,7 +4414,7 @@ PATCHES += [
      f'                          translate("{MACHINE_ID_LABEL}"), // boring-remote (ticket 07)\n',
      "the Target shows its Machine ID (upstream home page)"),
     ("src/server/connection.rs", _PW_OK, TRUST_GATE + _PW_OK,
-     "new Controller waits for Allow after the right password"),
+     "the right password lets a new Controller in; a removed one waits for Allow"),
     ("src/server/connection.rs", _AUTHORIZE,
      _AUTHORIZE.replace("                            conn.set_conn_audit", ACCEPT_GATE
                         + "                            conn.set_conn_audit", 1),
@@ -4400,55 +4469,24 @@ PATCHES += [
      "the Target reports its tailnet address after login"),
 ]
 
-# --- 1.8.0 first launch: a generated Unattended Password before Hosted access (ticket 09) --------
-# A Target without an app-generated password registers with no rendezvous server, so the Hosted
-# servers never learn its Machine ID (src/password_lock.rs hosted_on: the daemon's marker, set only
-# with a generated password). A 1.7.x typed password keeps the Direct Link only. The Direct Link
-# listener is spawned before this loop and is never gated. The loop re-reads the gate every pass
-# (CONNECT_TIMEOUT), so Generate turns Hosted on in seconds; every tick re-reads it too. The screen
-# that asks is 1.7's Setup, its password step alone (kit/setup.dart, T06_SETUP_PAGE).
-HOSTED_GATE = (
-    "                let servers = crate::password_lock::hosted_servers(\n"
-    "                    Config::get_rendezvous_servers(),\n"
-    "                    crate::password_lock::hosted_on(),\n"
-    "                ); // boring-remote: no generated Permanent password, no Hosted servers (ticket 09)\n")
-# Every tick of a live registration (TCP and UDP) re-checks the gate, so a password removed or
-# replaced by any path (IPC, config sync, in-process, file edit) drops the registration.
-_TICK = ("                _ = timer.tick() => {\n"
-         "                    if SHOULD_EXIT.load(Ordering::SeqCst) {\n"
-         "                        break;\n"
-         "                    }\n")
-TICK_EXIT = ("                    if !crate::password_lock::hosted_on() {\n"
-             "                        break; // boring-remote: generated password gone, off Hosted (ticket 09)\n"
-             "                    }\n")
+# --- Hosted servers from first launch (1.8.1, owner decision 1) ----------------------------------
+# 1.8.0 kept a Target off the Hosted servers until it had an app-generated password (ticket 09), so
+# a fresh install answered "ID does not exist". 1.8.1 patches no gate into start_all: every Target
+# registers its Machine ID from first launch, password or not, and with no password a login waits
+# for Allow here (rebrand NO_PASSWORD_ASK). The marker below is a record of which kind of password
+# is set; nothing gates on it (check.py first_launch_checks).
 # The generator's own IPC write: the daemon sets the password and the Hosted marker together.
 GENERATED_ARM = (
     "                } else if name == crate::password_lock::GENERATED_CONFIG {\n"
-    "                    // boring-remote: an app-generated password turns Hosted on (ticket 09).\n"
+    "                    // boring-remote: an app-generated password, marked as one (ticket 09).\n"
     "                    updated = crate::password_lock::set_generated(&value);\n"
     "                    let ack = if updated { \"Y\" } else { \"N\" }.to_owned();\n"
     "                    allow_err!(stream.send(&Data::Config((name.clone(), Some(ack)))).await);\n")
 _PW_ARM = '                } else if name == "permanent-password" {\n'
 CLEAR_MARKER = ("                        if updated {\n"
-                "                            crate::password_lock::clear_generated(); // boring-remote: Hosted off (ticket 09)\n"
+                "                            crate::password_lock::clear_generated(); // boring-remote: not generated (ticket 09)\n"
                 "                        }\n")
 _SET_PW = "                        updated = Config::set_permanent_password(&value);\n"
-PASSWORD_SETUP_STATE = "  bool _boringPasswordSetup = false; // 1.8 ticket 09: set up before, no password made here yet\n"
-PASSWORD_SETUP_INIT = (
-    "    // boring-remote (1.8, ticket 09): set up before 1.8 but no password made here: Setup's password step alone.\n"
-    "    if ((isMacOS || isWindows) && !_boringSetup && bind.mainGetOptionSync(key: kBoringPasswordGenerated) != 'Y') {\n"
-    "      _boringPasswordSetup = true;\n"
-    "    }\n")
-PASSWORD_SETUP_BRANCH = (
-    "    if ((isMacOS || isWindows) && _boringPasswordSetup && !_boringSetup) { // 1.8 ticket 09\n"
-    "      return _buildBlock(\n"
-    "          child: boringSetupPage(passwordOnly: true, onDone: () => setState(() => _boringPasswordSetup = false)));\n"
-    "    }\n")
-# Each lands outside t06's own inserted block (before its state line, after its last init line), so
-# a second rebrand still finds t06's text whole and stays a no-op.
-_SETUP_STATE = "  bool _boringSetup = false; // v1.7 t06: first launch shows Setup until it is finished\n"
-_SETUP_T31 = "    if (isMacOS && bind.mainGetLocalOption(key: kSetupStepOption).isNotEmpty) _boringSetup = true;\n"
-_SETUP_BRANCH = "    if ((isMacOS || isWindows) && _boringSetup) {\n"
 # review-v18 S4: the Hosted servers' UUID_MISMATCH would make upstream pick a new random Machine ID
 # (breaking every saved machine, handing the old ID to whoever holds it). With Change ID off the ID
 # stays: logged loudly, said on Home, and asked again only on the next registration round.
@@ -4465,16 +4503,117 @@ ID_OK = "                        crate::connect_plan::id_registered(); // boring
 PATCHES += [
     (MEDIATOR, _UUID_MISMATCH, _UUID_MISMATCH + KEEP_ID, "UUID_MISMATCH keeps the Machine ID (Change ID is off)"),
     (MEDIATOR, _PK_OK, _PK_OK + ID_OK, "a registration that goes through clears the Machine ID conflict"),
-    (HOME, _SETUP_STATE, PASSWORD_SETUP_STATE + _SETUP_STATE, "first launch on 1.8: password step state"),
-    (HOME, _SETUP_T31, _SETUP_T31 + PASSWORD_SETUP_INIT, "first launch on 1.8: no password made here asks for one"),
-    (HOME, _SETUP_BRANCH, PASSWORD_SETUP_BRANCH + _SETUP_BRANCH, "first launch on 1.8: Setup's password step alone"),
-    ("src/rendezvous_mediator.rs", "                let servers = Config::get_rendezvous_servers();\n", HOSTED_GATE,
-     "no Hosted registration until a generated Unattended Password is set"),
-    ("src/rendezvous_mediator.rs", _TICK, _TICK + TICK_EXIT, "a live registration ends once the generated password is gone"),
     ("src/ipc.rs", _PW_ARM, GENERATED_ARM + _PW_ARM, "the generator's password write sets the Hosted marker"),
     ("src/ipc.rs", _SET_PW, _SET_PW + CLEAR_MARKER, "any other password write clears the Hosted marker"),
 ]
 
+# --- 1.8.1: owner decisions 2 and 3, and a refusal that stays on screen -----------------------------
+# Decision 2: a typed permanent password counts the same as a generated one. The bridge call checks
+# it against src/password_lock.rs typed_password_problem (words for the person typing), and the
+# daemon checks it again on its IPC write (TYPED_GUARD), so no path stores a weak typed one.
+TYPED_FFI = (
+    "/// boring-remote (1.8.1, decision 2): set a typed permanent password. \"\" once the service took it,\n"
+    "/// otherwise what to tell the person (src/password_lock.rs). Never logged, never readable again.\n"
+    "pub fn main_set_typed_permanent_password(password: String) -> String {\n"
+    "    #[cfg(not(target_os = \"ios\"))]\n"
+    "    return crate::password_lock::set_typed(password);\n"
+    "    #[cfg(target_os = \"ios\")]\n"
+    "    String::from(\"Not on iPhone or iPad\")\n"
+    "}\n\n"
+    "/// boring-remote (1.8.1): the background service isn't running; one admin prompt reinstalls and\n"
+    "/// starts it (base::bundle_move::repair, install-update.sh --repair). Mac only.\n"
+    "pub fn main_boring_repair_service() -> bool {\n"
+    "    #[cfg(target_os = \"macos\")]\n"
+    "    return base::bundle_move::repair();\n"
+    "    #[cfg(not(target_os = \"macos\"))]\n"
+    "    false\n"
+    "}\n\n")
+_PW_DISABLED = ('                        log::warn!("Changing permanent password is disabled");\n'
+                "                        updated = false;\n")
+TYPED_GUARD = (
+    "                    } else if !crate::password_lock::typed_write_allowed(&value) {\n"
+    "                        // boring-remote (1.8.1, decision 2): 12+ characters, a letter and a digit, not\n"
+    "                        // trivially weak, not the Machine ID. Removing it (\"\") is always allowed.\n"
+    "                        log::warn!(\"typed permanent password refused: too weak\");\n"
+    "                        updated = false;\n")
+_DIALOG_SET = ("      final ok = await bind.mainSetPermanentPasswordWithResult(password: pass);\n"
+               "      if (!ok) {\n"
+               "        setState(() {\n"
+               "          errMsg0 = '${translate('Prompt')}: ${translate(\"Failed\")}';\n"
+               "        });\n"
+               "        return;\n"
+               "      }\n")
+DIALOG_TYPED = ("      // boring-remote (1.8.1, decision 2): a typed password meets the service's rules; it says why not.\n"
+                "      final why = pass.isEmpty\n"
+                "          ? (await bind.mainSetPermanentPasswordWithResult(password: pass) ? '' : 'Failed')\n"
+                "          : await bind.mainSetTypedPermanentPassword(password: pass);\n"
+                "      if (why.isNotEmpty) {\n"
+                "        setState(() {\n"
+                "          errMsg0 = '${translate('Prompt')}: ${translate(why)}';\n"
+                "        });\n"
+                "        return;\n"
+                "      }\n")
+# Decision 3: 5 wrong permanent passwords from any source within 15 minutes stop all password logins
+# to this Target for 30 minutes (src/password_lock.rs Lockout, kept in a server option across
+# restarts). While stopped the password isn't checked; the login waits for Allow here, for this
+# session only, and counts against the IP's failure budget like every ask. Upstream's per-IP limits
+# (check_failure) still run first. The always-ask branch has its own (T04_ALWAYS_ASK).
+_PW_BRANCH = (EMPTY_PASSWORD_NO_CM
+              + "                let (failure, res) = self.check_failure(0).await;\n"
+                "                if !res {\n"
+                "                    return true;\n"
+                "                }\n")
+LOCKOUT_GATE = (
+    "                // boring-remote (1.8.1, decision 3): too many wrong passwords on this Target lately:\n"
+    "                // password logins are stopped. Someone here can still click Allow, this session only.\n"
+    "                if crate::password_lock::password_locked() {\n"
+    "                    self.update_failure_with_scope(failure, false, 0, FailureScope::Default);\n"
+    "                    self.boring_trust.wait_for_allow(false);\n"
+    "                    #[cfg(not(any(target_os = \"android\", target_os = \"ios\")))]\n"
+    "                    if should_use_terminal_os_login_scope(self.terminal, &lr.os_login.username) {\n"
+    "                        if let Some(keep_alive) = self.prepare_terminal_login_for_authorization().await {\n"
+    "                            return keep_alive;\n"
+    "                        }\n"
+    "                    }\n"
+    "                    self.try_start_cm(lr.my_id, lr.my_name, false);\n"
+    "                    self.send_login_error(crate::password_lock::LOCKED_ERROR).await;\n"
+    "                    return true;\n"
+    "                }\n")
+_PW_WRONG = ("                if !self.validate_password(allow_logon_screen_password) {\n"
+             "                    self.update_failure_with_scope(failure, false, 0, FailureScope::Default);\n")
+LOCKOUT_COUNT = "                    crate::password_lock::password_failed(); // boring-remote (1.8.1): this Target's lockout\n"
+# A 1.8.1 Controller shows the lockout as a wait (someone at the Target can still click Allow); an
+# older one shows it as a plain Login Error.
+_LOGIN_MAP = "        }), (LOGIN_MSG_NO_PASSWORD_ACCESS, LoginErrorMsgBox{\n"
+LOCKED_MAP = (
+    "        }), (BORING_LOCKED, LoginErrorMsgBox{ // boring-remote (1.8.1, decision 3)\n"
+    "            msgtype: \"wait-remote-accept-nook\",\n"
+    "            title: \"Prompt\",\n"
+    "            text: BORING_LOCKED,\n"
+    "            link: \"\",\n"
+    "            try_again: true,\n")
+# The Controller's copy of src/password_lock.rs LOCKED_ERROR (client.rs builds on iOS, which has no
+# password_lock); check.py pins the two equal.
+LOCKED_WORDS = ("Too many wrong passwords, so this computer stopped taking its password for 30 minutes. "
+                "If someone's there, they can click Allow.")
+PASSWORD_LOCKED = (
+    "/// boring-remote (1.8.1, decision 3): the Target stopped taking its password for a while\n"
+    "/// (src/password_lock.rs LOCKED_ERROR, the same words).\n"
+    f"pub const BORING_LOCKED: &str = \"{LOCKED_WORDS}\";\n")
+PATCHES += [
+    ("src/flutter_ffi.rs", "pub fn main_get_local_option(key: String) -> SyncReturn<String> {\n",
+     TYPED_FFI + "pub fn main_get_local_option(key: String) -> SyncReturn<String> {\n",
+     "typed password and service repair bridge calls (1.8.1)"),
+    ("src/ipc.rs", _PW_DISABLED, _PW_DISABLED + TYPED_GUARD, "the daemon refuses a weak typed password (1.8.1)"),
+    (HOME, _DIALOG_SET, DIALOG_TYPED, "Set Password sets a typed password through the service's rules (1.8.1)"),
+    ("src/server/connection.rs", _PW_BRANCH, _PW_BRANCH + LOCKOUT_GATE,
+     "password logins stop after 5 wrong in 15 minutes (1.8.1)"),
+    ("src/server/connection.rs", _PW_WRONG, _PW_WRONG + LOCKOUT_COUNT, "a wrong password counts toward the lockout (1.8.1)"),
+    ("src/client.rs", "pub const LOGIN_MSG_NO_PASSWORD_ACCESS: &str = \"No Password Access\";\n",
+     "pub const LOGIN_MSG_NO_PASSWORD_ACCESS: &str = \"No Password Access\";\n" + PASSWORD_LOCKED,
+     "the lockout's words on the Controller (1.8.1)"),
+    ("src/client.rs", _LOGIN_MAP, LOCKED_MAP + _LOGIN_MAP, "the lockout shows as a wait for Allow (1.8.1)"),
+]
 COPIES = [
     ("msi/WixUIBannerBmp.bmp", f"{MSI}/Resources/WixUIBannerBmp.bmp", "MSI banner art, 493x58"),
     ("msi/WixUIDialogBmp.bmp", f"{MSI}/Resources/WixUIDialogBmp.bmp", "MSI dialog art, 493x312"),
@@ -4575,6 +4714,9 @@ def _patch(text, old, new):
 # Anchors that must be in their file exactly once (review L5): a second copy would put a trust
 # hook in twice, or somewhere the checks don't look. A count over one is a moved target.
 ONCE = {
+    "password logins stop after 5 wrong in 15 minutes (1.8.1)",
+    "a wrong password counts toward the lockout (1.8.1)",
+    "the daemon refuses a weak typed password (1.8.1)",
     "a Trusted Controller skips the ask",
     "Trusted by Allow or the Unattended Password only",
     "always ask: tell the Controller in PeerInfo",

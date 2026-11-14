@@ -18,8 +18,10 @@
 //!
 //! Known limits:
 //! - A Controller's identity is its key file (the key pair in its config). Whoever copies that
-//!   file and has the Unattended Password gets in with no Allow, as that Controller; Remove ends it.
-//!   A Direct Link token (1.7) is the same: a bearer secret in the Controller's config.
+//!   file and has the Unattended Password gets in as that Controller; Remove ends it. A Direct Link
+//!   token (1.7) is the same: a bearer secret in the Controller's config. Since 1.8.1 (owner
+//!   decision 3) the Unattended Password alone lets any Controller in with nobody at the Target, so
+//!   the key mostly decides which Trusted entry a session belongs to (Remove, Always ask).
 //! - A login over a Direct Link to a typed name or address signs the Target ID that link's
 //!   handshake verified and pinned (trust on first use, as every 1.7 Direct Link), so one Controller
 //!   has one entry whichever way it connects (review-v18 S2).
@@ -32,7 +34,9 @@
 //!   impostor, which can relay that one login to the real Target in real time (its Unattended
 //!   Password is still needed). Closing that needs an `hbbs` that never lets a key change.
 //! - The server's public key is not access control: a stock RustDesk client can register with the
-//!   Hosted servers and dial a Target. It can't get in without the Unattended Password and Allow.
+//!   Hosted servers and dial a Target. It can't get in without the Unattended Password (1.8.1:
+//!   that alone is enough) or a click on Allow there; 5 wrong passwords in 15 minutes stop password
+//!   logins to that Target for 30 (src/password_lock.rs Lockout).
 //! - The challenge is ~30 bits, fresh per connection.
 use base::message_proto::LoginRequest;
 use hbb_common::config::Config;
