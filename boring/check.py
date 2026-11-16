@@ -2853,7 +2853,7 @@ def v181_checks(c):
     if "if (_reachable == false) {" not in mac or "machineIdOfflineWords(one)" not in mac:
         why.append("the Machine ID shows while this computer can't be reached")
     steps = [repair.find(n) for n in ('lock_bundle "$APP"', "xattr -dr com.apple.quarantine", "--write-plists",
-                                      'launchctl bootout "system/$SERVICE_LABEL"', 'job_up "system/$SERVICE_LABEL"',
+                                      "daemon_in", 'job_up "system/$SERVICE_LABEL"',
                                       "agent_out", "agent_in", 'job_up "gui/$CONSOLE_UID/$AGENT_LABEL"',
                                       '[ -z "$down" ] || exit 1')]
     if -1 in steps or steps != sorted(steps):
@@ -2864,6 +2864,61 @@ def v181_checks(c):
     c.fact("Home says when the background service is down, with one Start it button (one admin prompt: bundle "
            "root's, quarantine off, both jobs reinstalled and checked), and shows the Machine ID only while the "
            "Hosted servers have this computer (1.8.1)", not why, "; ".join(why))
+
+
+def v182_checks(c):
+    """1.8.2: nothing a person clicks on a Mac takes it off the network (the tray's Quit and Remote
+    access off leave the launchd plists alone), and the repair starts jobs macOS holds disabled."""
+    tray = c.read("src/tray.rs")
+    ui = c.read("src/ui_interface.rs")
+    stop = ui[ui.find('if &key == "stop-service" {'):]
+    stop_mac = stop[:stop.find('#[cfg(any(target_os = "windows", target_os = "linux"))]')]
+    calls = [m.start() for m in re.finditer(r"crate::platform::uninstall_service\(", tray)]
+    guarded = all('#[cfg(not(target_os = "macos"))]' in tray[max(0, at - 120):at] for at in calls)
+    c.fact("on macOS the tray's Quit closes the menu bar icon only and Remote access off is the option alone: "
+           "neither can delete the launchd plists (1.8.2)",
+           rebrand.TRAY_QUIT in tray and rebrand.TRAY_LABEL in tray and calls and guarded
+           and stop_mac and "uninstall_service" not in stop_mac and rebrand.STOP_MAC in stop_mac,
+           f"tray uninstall calls {len(calls)}, all off macOS {guarded}, stop-service on macOS "
+           f"{'uninstalls' if 'uninstall_service' in stop_mac else 'keeps the plists'}")
+
+    script = c.read("src/platform/privileges_scripts/install-update.sh")
+    def fn(name):
+        at = script.find(f"\n{name}() {{")
+        return script[at:script.find("\n}\n", at)] if at >= 0 else ""
+    repair = script[script.find('if [ "${1:-}" = --repair ]; then'):]
+    repair = repair[:repair.find("\nfi\n")]
+    daemon_in, agent_in, restart = fn("daemon_in"), fn("agent_in"), fn("restart")
+    why = []
+    order = [daemon_in.find(n) for n in ('launchctl bootout "system/$SERVICE_LABEL"', 'job_gone "system/$SERVICE_LABEL"',
+                                         'launchctl enable "system/$SERVICE_LABEL"', "launchctl bootstrap system")]
+    if -1 in order or order != sorted(order):
+        why.append(f"the daemon isn't booted out, waited for and enabled before bootstrap {order}")
+    if not 0 <= agent_in.find('launchctl enable "gui/$CONSOLE_UID/$AGENT_LABEL"') < agent_in.find("launchctl bootstrap"):
+        why.append("the agent isn't enabled before bootstrap")
+    steps = [repair.find(n) for n in ("--write-plists", "plists_owned", "root_prefs", "service_on", "daemon_in",
+                                      'why_down "system/', "agent_in", 'why_down "gui/')]
+    if -1 in steps or steps != sorted(steps):
+        why.append(f"--repair doesn't write, own, give root the config, start and explain both jobs {steps}")
+    if not (0 <= restart.find("--write-plists") < restart.find("daemon_restart") and "root_prefs" in restart):
+        why.append("an update doesn't put back plists an older Quit removed")
+    if "chmod 644" not in fn("plists_owned") or 'for f in "$to/$APP_NAME.toml" "$to/${APP_NAME}2.toml"; do [ -f "$f" ] && return 0; done' \
+            not in fn("root_prefs"):
+        why.append("plists not 644, or root's own config can be overwritten")
+    access = c.read("flutter/lib/desktop/kit/access.dart")
+    home = c.read(rebrand.HOME)
+    down = fn_body(home, "Future<bool> boringServiceDown() async {") or ""
+    if f"const kHostdLabel = '{rebrand.HOSTD_ID}';" not in access or "boringJobRunning('system/$kHostdLabel')" not in down \
+            or "if (mainGetBoolOptionSync(kOptionStopService)) return true;" not in down \
+            or "if (!bind.mainIsInstalledDaemon(prompt: false)) return true;" not in down:
+        why.append("Home's Start it doesn't show for Remote access left off, a missing plist, or a stopped daemon or agent")
+    start = fn_body(home, "Future<bool> boringStartService() async {") or ""
+    if not 0 <= start.find("await mainSetBoolOption(kOptionStopService, false);") < start.find("bind.mainBoringRepairService()"):
+        why.append("Start it doesn't turn Remote access back on")
+    c.fact("--repair and every update write missing plists (root's, 644), enable both jobs, wait for the old "
+           "ones to go, start them, say launchd's reason when one stays down, and give root the user's config "
+           "when it has none; Remote access left off counts as down, and Start it turns it on (1.8.2)",
+           not why, "; ".join(why))
 
 
 def our_code(c):
@@ -2892,8 +2947,18 @@ def config_kept_checks(c, cfg):
     same = ((org and org.group(1), app and app.group(1), key and key.group(1))
             == (SHIPPED_ORG, SHIPPED_APP, SHIPPED_KEY_OPTION))
     script = c.read("src/platform/privileges_scripts/install-update.sh")
+    # 1.8.2: the one config path it names is root_prefs, which copies the user's config to root's only
+    # when root has none (never removes, moves or overwrites; v182_checks pins the guard).
+    # 1.8.2: and service_on, which takes the one stop-service line out of BoringRemote2.toml in place.
+    def body(name):
+        at = script.find(f"\n{name}() {{")
+        return script[at:script.find("\n}\n", at) + 3] if at >= 0 else ""
+    prefs, on = body("root_prefs"), body("service_on")
+    script = re.sub(r"(?m)^PREFS_DIR=.*$", "", script.replace(prefs, "").replace(on, ""))
     removed = set(re.findall(r'\brm -r?f "([^"]+)"', script))
-    script_ok = (script and not CONFIG_PATH.search(script)
+    script_ok = (script and not CONFIG_PATH.search(script) and not re.search(r"\b(?:rm|mv)\b", prefs)
+                 and "grep -v '^stop-service = ' \"$f\" > \"$kept\"" in on and 'cat "$kept" > "$f"' in on
+                 and "rm -f \"$kept\"" in on and on.count("rm ") == 1
                  and removed <= {"$STAGE", "$PREV", "$APP", "$OLD", "$f", "$SUPPORT/update-pending"})
     wipes = [f"{rel}: {m.group(0)}" for rel, text in our_code(c).items() for m in CONFIG_WIPE.finditer(text)]
     c.fact("the 1.8.0 Update keeps 1.7.x's config: same config dir and License key option, the update script "
@@ -2967,6 +3032,7 @@ def run_checks(root):
     review_v18_checks(c)
     first_launch_checks(c)
     v181_checks(c)
+    v182_checks(c)
     config_kept_checks(c, cfg)
 
     # sync, NAT test, updater

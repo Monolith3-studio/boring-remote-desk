@@ -9,6 +9,8 @@ export 'setup.dart' show kScreenRecordingPane, kAccessibilityPane, kInputMonitor
 
 /// The per-user LaunchAgent that serves sessions (`--server`), and the port it listens on.
 const kAgentLabel = 'io.boringlabs.remote.agent';
+/// The root LaunchDaemon (`--service`), in the system domain (1.8.2: Home checks it runs too).
+const kHostdLabel = 'io.boringlabs.remote.hostd';
 const kAgentPlist = '/Library/LaunchAgents/$kAgentLabel.plist';
 const kDirectLinkPort = 21118;
 

@@ -427,6 +427,86 @@ class InstallUpdate(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual(self.calls("launchctl"), [])
 
+    # --- 1.8.2: jobs macOS holds disabled, missing plists, root's config, launchd's reason -----------
+    RUNNING = '[ "$1" = print ] && printf "x = {\\n\\tstate = running\\n}\\n"\nexit 0\n'
+
+    def test_repair_enables_both_jobs_before_bootstrapping_them(self):
+        self.stub("launchctl", self.RUNNING)
+        r = self.run_script("--repair")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        args = self.args("launchctl")
+        enable = f"launchctl [enable] [system/{daemon_label()}]"
+        self.assertLess(args.index(f"launchctl [bootout] [system/{daemon_label()}]"), args.index(enable))
+        self.assertLess(args.index(enable), args.index(f"launchctl [bootstrap] [system] [{self.plists()[0]}]"))
+        if not console_is_root():
+            uid = console_uid()
+            self.assertLess(args.index(f"launchctl [enable] [gui/{uid}/{agent_label()}]"),
+                            args.index(f"launchctl [bootstrap] [gui/{uid}] [{self.plists()[1]}]"))
+
+    def test_repair_writes_missing_plists_root_owned_and_readable(self):
+        self.stub("launchctl", self.RUNNING)
+        for p in self.plists():
+            self.assertFalse(p.exists())
+        r = self.run_script("--repair")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("plist was missing", r.stdout)
+        for p in self.plists():
+            self.assertEqual(p.stat().st_mode & 0o777, 0o644)
+            self.assertIn(f"chown [root:wheel] [{p}]", self.args("chown"))
+
+    def test_repair_says_why_launchd_left_a_job_down(self):
+        self.stub("launchctl", '[ "$1" = print ] && printf "x = {\\n\\tstate = not running\\n'
+                               '\\tlast exit code = 78: EX_CONFIG\\n}\\n"\nexit 0\n')
+        r = self.run_script("--repair")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(f"system/{daemon_label()} last exit code = 78: EX_CONFIG", r.stderr)
+
+    def test_repair_gives_the_root_service_this_users_config_only_when_it_has_none(self):
+        if console_is_root():
+            self.skipTest("no console user")
+        self.stub("launchctl", self.RUNNING)
+        mine = self.root / "Users" / console_user() / "Library/Preferences/io.boringlabs.BoringRemote"
+        mine.mkdir(parents=True)
+        (mine / "BoringRemote.toml").write_text("id = 'mine'\n")
+        (mine / "BoringRemote2.toml").write_text("[options]\n")
+        (mine / "BoringRemote_local.toml").write_text("not this one\n")
+        root = self.root / "var/root/Library/Preferences/io.boringlabs.BoringRemote"
+        r = self.run_script("--repair")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(sorted(p.name for p in root.iterdir()), ["BoringRemote.toml", "BoringRemote2.toml"])
+        self.assertEqual((root / "BoringRemote.toml").stat().st_mode & 0o777, 0o600)
+        (root / "BoringRemote.toml").write_text("id = 'roots own'\n")
+        (mine / "BoringRemote.toml").write_text("id = 'changed'\n")
+        self.assertEqual(self.run_script("--repair").returncode, 0)
+        self.assertEqual((root / "BoringRemote.toml").read_text(), "id = 'roots own'\n", "never overwritten")
+
+    def test_repair_turns_remote_access_back_on_in_both_configs_and_nothing_else(self):
+        if console_is_root():
+            self.skipTest("no console user")
+        self.stub("launchctl", self.RUNNING)
+        mine = self.root / "Users" / console_user() / "Library/Preferences/io.boringlabs.BoringRemote"
+        roots = self.root / "var/root/Library/Preferences/io.boringlabs.BoringRemote"
+        for d in (mine, roots):
+            d.mkdir(parents=True)
+            (d / "BoringRemote.toml").write_text("id = 'x'\n")
+            (d / "BoringRemote2.toml").write_text("[options]\nstop-service = 'Y'\nboring-trusted-controllers = '[]'\n")
+            (d / "BoringRemote2.toml").chmod(0o600)
+        r = self.run_script("--repair")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for d in (mine, roots):
+            f = d / "BoringRemote2.toml"
+            self.assertEqual(f.read_text(), "[options]\nboring-trusted-controllers = '[]'\n")
+            self.assertEqual(f.stat().st_mode & 0o777, 0o600, "same file, same mode")
+            self.assertEqual((d / "BoringRemote.toml").read_text(), "id = 'x'\n")
+
+    def test_update_writes_plists_an_older_quit_removed(self):
+        r = self.run_script(self.package(), GOOD_SIG, "1.6.0", wait=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assert_new_plists()
+        args = self.args("launchctl")
+        self.assertLess(args.index(f"launchctl [enable] [system/{daemon_label()}]"),
+                        args.index(f"launchctl [bootstrap] [system] [{self.plists()[0]}]"))
+
     def test_package_with_the_new_bundle_name_installs_too(self):
         r = self.run_script(self.package(name=BUNDLE), GOOD_SIG, "1.6.0")
         self.assertEqual(r.returncode, 0, r.stderr)

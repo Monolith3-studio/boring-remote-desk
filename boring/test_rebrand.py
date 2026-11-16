@@ -2244,6 +2244,73 @@ class RebrandSeam(unittest.TestCase):
         self.edit(INSTALL_SH, '  [ -z "$down" ] || exit 1\n', "")
         self.assert_check_fails(self.SERVICE)
 
+    # --- 1.8.2: Quit never takes a Mac off the network; the repair starts disabled jobs -------------
+    NO_UNINSTALL = ("on macOS the tray's Quit closes the menu bar icon only and Remote access off is the option alone: "
+                    "neither can delete the launchd plists (1.8.2)")
+    REPAIR_182 = ("--repair and every update write missing plists (root's, 644), enable both jobs, wait for the old "
+                  "ones to go, start them, say launchd's reason when one stays down, and give root the user's config "
+                  "when it has none; Remote access left off counts as down, and Start it turns it on (1.8.2)")
+
+    def test_v182_facts_pass_after_rebrand(self):
+        self.rebrand()
+        r = run(CHECK, self.root)
+        for fact in (self.NO_UNINSTALL, self.REPAIR_182):
+            self.assertIn(f"PASS {fact}", r.stdout)
+
+    def test_v182_no_uninstall_fact_fails_on_clean_upstream_tree(self):
+        self.assertIn(f"FAIL {self.NO_UNINSTALL}", run(CHECK, self.root).stdout)
+
+    def test_tray_quit_uninstalling_on_macos_fails_check(self):
+        self.rebrand()
+        self.edit("src/tray.rs", rebrand.TRAY_QUIT, rebrand._TRAY_QUIT)
+        self.assert_check_fails(self.NO_UNINSTALL)
+
+    def test_remote_access_off_uninstalling_on_macos_fails_check(self):
+        self.rebrand()
+        self.edit("src/ui_interface.rs", rebrand.STOP_MAC, rebrand._STOP_MAC)
+        self.assert_check_fails(self.NO_UNINSTALL)
+
+    def test_agent_bootstrapped_without_enable_fails_check(self):
+        self.rebrand()
+        self.edit(INSTALL_SH, '  launchctl enable "gui/$CONSOLE_UID/$AGENT_LABEL" 2>/dev/null || true\n', "")
+        self.assert_check_fails(self.REPAIR_182)
+
+    def test_daemon_bootstrapped_before_the_old_one_is_gone_fails_check(self):
+        self.rebrand()
+        self.edit(INSTALL_SH, '  job_gone "system/$SERVICE_LABEL"\n  launchctl enable', '  launchctl enable')
+        self.assert_check_fails(self.REPAIR_182)
+
+    def test_root_config_overwritten_fails_check(self):
+        self.rebrand()
+        self.edit(INSTALL_SH, 'for f in "$to/$APP_NAME.toml" "$to/${APP_NAME}2.toml"; do [ -f "$f" ] && return 0; done',
+                  ": # always copy")
+        self.assert_check_fails(self.REPAIR_182)
+
+    def test_start_it_hidden_when_remote_access_is_off_fails_check(self):
+        self.rebrand()
+        self.edit(rebrand.HOME, "  if (mainGetBoolOptionSync(kOptionStopService)) return true;\n", "")
+        self.assert_check_fails(self.REPAIR_182)
+
+    def test_start_it_leaving_remote_access_off_fails_check(self):
+        self.rebrand()
+        self.edit(rebrand.HOME, "  await mainSetBoolOption(kOptionStopService, false);\n", "")
+        self.assert_check_fails(self.REPAIR_182)
+
+    def test_repair_leaving_stop_service_in_the_config_fails_check(self):
+        self.rebrand()
+        self.edit(INSTALL_SH, "  root_prefs\n  service_on\n  daemon_in\n", "  root_prefs\n  daemon_in\n")
+        self.assert_check_fails(self.REPAIR_182)
+
+    def test_repair_rewriting_more_of_the_config_fails_check(self):
+        self.rebrand()
+        self.edit(INSTALL_SH, "    grep -v '^stop-service = ' \"$f\" > \"$kept\"\n", "    : > \"$kept\"\n")
+        self.assert_check_fails(self.KEPT)
+
+    def test_start_it_ignoring_the_daemon_fails_check(self):
+        self.rebrand()
+        self.edit(rebrand.HOME, "  if (!await boringJobRunning('system/$kHostdLabel')) return true;\n", "")
+        self.assert_check_fails(self.REPAIR_182)
+
     KEPT = ("the 1.8.0 Update keeps 1.7.x's config: same config dir and License key option, the update script "
             "never touches it, and nothing we add clears saved machines or settings (ticket 09)")
 

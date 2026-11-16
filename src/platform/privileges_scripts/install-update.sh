@@ -26,6 +26,7 @@ set -eu
 SERVICE_LABEL="com.carriez.RustDesk_service"
 AGENT_LABEL="com.carriez.RustDesk_server"
 APP_NAME="BoringRemote"   # the exe and process name
+PREFS_DIR="io.boringlabs.$APP_NAME"  # the config dir under Library/Preferences (check.py pins ORG.APP_NAME)
 BUNDLE="Boring Remote.app"
 OLD_BUNDLE="$APP_NAME.app"  # 1.6.x, and the top-level name in the update package for its installer
 
@@ -106,6 +107,8 @@ job_gone() {
   done
 }
 agent_in() {
+  # 1.8.2: a job macOS holds disabled fails bootstrap ("5: Input/output error"); enable it first.
+  launchctl enable "gui/$CONSOLE_UID/$AGENT_LABEL" 2>/dev/null || true
   launchctl bootstrap "gui/$CONSOLE_UID" "$AGENT_PLIST" 2>/dev/null \
     || launchctl kickstart -k "gui/$CONSOLE_UID/$AGENT_LABEL" 2>/dev/null || true
   launchctl kickstart "gui/$CONSOLE_UID/$AGENT_LABEL" 2>/dev/null || true  # loaded but not started
@@ -121,6 +124,29 @@ job_up() {
   done
 }
 
+# 1.8.2: the daemon out (and gone), enabled, and in again. bootstrap fails while the old job is
+# still there, and on a job macOS holds disabled.
+daemon_in() {
+  launchctl bootout "system/$SERVICE_LABEL" 2>/dev/null || true
+  job_gone "system/$SERVICE_LABEL"
+  launchctl enable "system/$SERVICE_LABEL" 2>/dev/null || true
+  launchctl bootstrap system "$DAEMON_PLIST" 2>/dev/null || launchctl load -w "$DAEMON_PLIST" || true
+}
+# Why a job is down, in launchd's words (state, last exit), for the log and the person.
+why_down() {
+  out=$(launchctl print "$1" 2>&1) || { echo "install-update: launchd has no $1: $out" | head -n 1 >&2; return 0; }
+  echo "$out" | grep -E '^	(state|last exit code|last exit reason|job state|spawn type) = ' \
+    | sed "s|^	|install-update: $1 |" >&2 || true
+}
+# Both plists root's and readable, as launchd wants them (--write-plists writes 644).
+plists_owned() {
+  for p in "$DAEMON_PLIST" "$AGENT_PLIST"; do
+    [ -f "$p" ] || continue
+    chown root:wheel "$p" || true
+    chmod 644 "$p" || true
+  done
+}
+
 # After a bundle swap launchd can hold a job at "spawn failed" (EX_CONFIG 78, "needs LWCR
 # update"): KeepAlive never respawns it and kickstart exits 0 without starting it. Only
 # bootout + bootstrap clears that, so the agent always gets one, and the daemon when its
@@ -128,15 +154,57 @@ job_up() {
 agent_restart() {
   agent_out
   agent_in
-  job_up "gui/$CONSOLE_UID/$AGENT_LABEL" || echo "install-update: --server did not come up" >&2
+  job_up "gui/$CONSOLE_UID/$AGENT_LABEL" || { echo "install-update: --server did not come up" >&2; why_down "gui/$CONSOLE_UID/$AGENT_LABEL"; }
 }
 daemon_restart() {
+  launchctl enable "system/$SERVICE_LABEL" 2>/dev/null || true
   launchctl kickstart -k "system/$SERVICE_LABEL" || true
   job_up "system/$SERVICE_LABEL" && return 0
-  launchctl bootout "system/$SERVICE_LABEL" 2>/dev/null || true
-  job_gone "system/$SERVICE_LABEL"
-  launchctl bootstrap system "$DAEMON_PLIST" 2>/dev/null || launchctl load -w "$DAEMON_PLIST" || true
-  job_up "system/$SERVICE_LABEL" || echo "install-update: the service did not come up" >&2
+  daemon_in
+  job_up "system/$SERVICE_LABEL" || { echo "install-update: the service did not come up" >&2; why_down "system/$SERVICE_LABEL"; }
+}
+
+# 1.8.2: Remote access back on. An older Quit or Stop left stop-service = 'Y' in the config, and the
+# service then never registers. Start it means on: that one line goes from the user's and root's
+# second config file, written back into the same file (owner and mode kept). Nothing else changes.
+service_on() {
+  user_session || return 0
+  if [ -n "$ROOT" ]; then
+    home="$ROOT/Users/$CONSOLE_USER"
+  else
+    home=$(dscl . -read "/Users/$CONSOLE_USER" NFSHomeDirectory 2>/dev/null | awk '{print $2}')
+    [ -n "$home" ] || home="/Users/$CONSOLE_USER"
+  fi
+  for f in "$home/Library/Preferences/$PREFS_DIR/${APP_NAME}2.toml" "$ROOT/var/root/Library/Preferences/$PREFS_DIR/${APP_NAME}2.toml"; do
+    [ -f "$f" ] && grep -q '^stop-service = ' "$f" || continue
+    kept=$(mktemp "${TMPDIR:-/tmp}/boring-config.XXXXXX") || continue
+    grep -v '^stop-service = ' "$f" > "$kept"
+    cat "$kept" > "$f"
+    rm -f "$kept"
+    echo "install-update: Remote access back on in $f"
+  done
+}
+
+# install.scpt gives the root service the console user's config; a repair or update that never ran
+# it leaves root with none. Copied only when root has none, so root's own is never overwritten.
+root_prefs() {
+  user_session || return 0
+  if [ -n "$ROOT" ]; then
+    home="$ROOT/Users/$CONSOLE_USER"
+  else
+    home=$(dscl . -read "/Users/$CONSOLE_USER" NFSHomeDirectory 2>/dev/null | awk '{print $2}')
+    [ -n "$home" ] || home="/Users/$CONSOLE_USER"
+  fi
+  from="$home/Library/Preferences/$PREFS_DIR"
+  to="$ROOT/var/root/Library/Preferences/$PREFS_DIR"
+  for f in "$to/$APP_NAME.toml" "$to/${APP_NAME}2.toml"; do [ -f "$f" ] && return 0; done
+  [ -f "$from/$APP_NAME.toml" ] || [ -f "$from/${APP_NAME}2.toml" ] || return 0
+  mkdir -p "$to" || return 0
+  for f in "$APP_NAME.toml" "${APP_NAME}2.toml"; do
+    [ -f "$from/$f" ] || continue
+    cp "$from/$f" "$to/$f" && chmod 600 "$to/$f" && chown root:wheel "$to/$f" || true
+  done
+  echo "install-update: gave the service this user's config"
 }
 
 # Keep the newer bundle (the new path wins a tie) at the new path, then point both jobs at it.
@@ -144,6 +212,7 @@ move_bundle() {
   service=; [ -f "$DAEMON_PLIST" ] && service=1
   if [ -n "$service" ]; then
     launchctl bootout "system/$SERVICE_LABEL" 2>/dev/null || true
+    job_gone "system/$SERVICE_LABEL"
     user_session && agent_out
   fi
   if [ -d "$OLD" ]; then
@@ -163,6 +232,8 @@ move_bundle() {
   pkill -f "$OLD/Contents/MacOS/" 2>/dev/null || true
   [ -n "$service" ] || return 0
   "$APP/Contents/MacOS/service" --write-plists || fail "cannot rewrite the launchd plists"
+  plists_owned
+  launchctl enable "system/$SERVICE_LABEL" 2>/dev/null || true
   launchctl bootstrap system "$DAEMON_PLIST" 2>/dev/null || launchctl load -w "$DAEMON_PLIST" || true
   user_session && agent_in
   return 0
@@ -186,16 +257,19 @@ if [ "${1:-}" = --repair ]; then
   [ -x "$APP/Contents/MacOS/$APP_NAME" ] || fail "no installed app at $APP"
   lock_bundle "$APP"
   xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
+  [ -f "$DAEMON_PLIST" ] && [ -f "$AGENT_PLIST" ] || echo "install-update: a launchd plist was missing; writing both"
   "$APP/Contents/MacOS/service" --write-plists || fail "cannot write the launchd plists"
-  launchctl bootout "system/$SERVICE_LABEL" 2>/dev/null || true
-  job_gone "system/$SERVICE_LABEL"
-  launchctl bootstrap system "$DAEMON_PLIST" 2>/dev/null || launchctl load -w "$DAEMON_PLIST" || true
+  plists_owned
+  root_prefs
+  service_on
+  daemon_in
   down=
-  job_up "system/$SERVICE_LABEL" || { echo "install-update: the service did not come up" >&2; down=1; }
+  job_up "system/$SERVICE_LABEL" || { echo "install-update: the service did not come up" >&2; why_down "system/$SERVICE_LABEL"; down=1; }
   if user_session; then
     agent_out
     agent_in
-    job_up "gui/$CONSOLE_UID/$AGENT_LABEL" || { echo "install-update: --server did not come up" >&2; down=1; }
+    job_up "gui/$CONSOLE_UID/$AGENT_LABEL" \
+      || { echo "install-update: --server did not come up" >&2; why_down "gui/$CONSOLE_UID/$AGENT_LABEL"; down=1; }
   fi
   [ -z "$down" ] || exit 1
   echo "install-update: background service running"
@@ -240,6 +314,12 @@ done
 printf 'from=%s\nto=%s\ntime=%s\n' "$FROM" "$VERSION" "$(date +%s)" > "$SUPPORT/update-pending"
 
 restart() {
+  # 1.8.2: a plist gone (an older Quit uninstalled the service) is written again before any restart.
+  if [ ! -f "$DAEMON_PLIST" ] || [ ! -f "$AGENT_PLIST" ]; then
+    "$APP/Contents/MacOS/service" --write-plists || echo "install-update: cannot write the launchd plists" >&2
+  fi
+  plists_owned
+  root_prefs
   daemon_restart
   pkill -x "$APP_NAME" || true  # the old window and its --server
   user_session && agent_restart

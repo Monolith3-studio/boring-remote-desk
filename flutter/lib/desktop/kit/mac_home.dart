@@ -294,7 +294,7 @@ String machineIdOfflineWords(String one) =>
 
 /// 1.8.1: what Home says while the background service that serves sessions isn't running.
 const serviceCopy = <String, String>{
-  'down': "Boring Remote's background service isn't running, so other computers can't reach this one.",
+  'down': "Other computers can't reach this one right now. Boring Remote's background service is off or not running.",
   'start': 'Start it',
   'starting': 'Starting… macOS asks for your password.',
   'failed': "That didn't work. Quit Boring Remote, drag it from the download into Applications again, "
@@ -308,7 +308,11 @@ class ServiceDownNotice extends StatefulWidget {
   static const startKey = Key('service-start');
   final Future<bool> Function() isDown;
   final Future<bool> Function() start;
-  const ServiceDownNotice({super.key, required this.isDown, required this.start});
+
+  /// 1.8.2: looked at again this often while Home is open, so a service that stops later shows too.
+  final Duration recheckEvery;
+  const ServiceDownNotice(
+      {super.key, required this.isDown, required this.start, this.recheckEvery = const Duration(seconds: 10)});
 
   @override
   State<ServiceDownNotice> createState() => _ServiceDownNoticeState();
@@ -316,12 +320,25 @@ class ServiceDownNotice extends StatefulWidget {
 
 class _ServiceDownNoticeState extends State<ServiceDownNotice> {
   bool _down = false, _busy = false, _failed = false;
+  Timer? _again;
 
   @override
   void initState() {
     super.initState();
+    _look();
+    _again = Timer.periodic(widget.recheckEvery, (_) => _look());
+  }
+
+  @override
+  void dispose() {
+    _again?.cancel();
+    super.dispose();
+  }
+
+  void _look() {
+    if (_busy) return;
     widget.isDown().then((d) {
-      if (mounted) setState(() => _down = d);
+      if (mounted && !_busy) setState(() => _down = d);
     }).catchError((_) {});
   }
 

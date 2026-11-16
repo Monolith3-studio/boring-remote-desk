@@ -2896,19 +2896,27 @@ T17_ACCESS_CHECKS = (
     "  if (up && !await restartAgent(Process.run, await _boringUidNow())) debugPrint('Access: --server still down');\n"
     "  return ok;\n"
     "}\n"
-    "// 1.8.1: Remote access is on but the background service isn't serving: its launchd jobs aren't\n"
-    "// installed, launchd doesn't run the agent (a bundle dragged over an older one, quarantine, spawn\n"
-    "// failed), or --server doesn't answer for itself. Home says so with one Start it button.\n"
+    "// 1.8.1/1.8.2: the background service isn't serving: a launchd plist is missing (an older Quit\n"
+    "// uninstalled it), launchd doesn't run the daemon or the agent (a bundle dragged over an older one,\n"
+    "// quarantine, spawn failed, a job macOS holds disabled), or --server doesn't answer for itself.\n"
+    "// Remote access left off counts too. Home says so with one Start it button, whatever the switches say.\n"
+    "Future<bool> boringJobRunning(String job) => Process.run('launchctl', ['print', job])\n"
+    "    .then((r) => r.exitCode == 0 && agentRunning('${r.stdout}'))\n"
+    "    .catchError((_) => false);\n"
     "Future<bool> boringServiceDown() async {\n"
-    "  if (!isMacOS || mainGetBoolOptionSync(kOptionStopService)) return false;\n"
+    "  if (!isMacOS) return false;\n"
+    "  // 1.8.2: stop-service left on (an older Quit or Stop) keeps it off the servers: said here too.\n"
+    "  if (mainGetBoolOptionSync(kOptionStopService)) return true;\n"
     "  if (!bind.mainIsInstalledDaemon(prompt: false)) return true;\n"
-    "  final up = await Process.run('launchctl', ['print', 'gui/${await _boringUidNow()}/$kAgentLabel'])\n"
-    "      .then((r) => r.exitCode == 0 && agentRunning('${r.stdout}'))\n"
-    "      .catchError((_) => false);\n"
-    "  return !up || !await boringServeWatch.answering();\n"
+    "  if (!await boringJobRunning('system/$kHostdLabel')) return true;\n"
+    "  if (!await boringJobRunning('gui/${await _boringUidNow()}/$kAgentLabel')) return true;\n"
+    "  return !await boringServeWatch.answering();\n"
     "}\n"
     "// One admin prompt (base::bundle_move::repair: install-update.sh --repair), then a fresh look.\n"
     "Future<bool> boringStartService() async {\n"
+    "  // 1.8.2: Start it means Remote access on (the running service hears it now; the repair also takes\n"
+    "  // it out of the user's and root's config files, in case none is running).\n"
+    "  await mainSetBoolOption(kOptionStopService, false);\n"
     "  final ok = await bind.mainBoringRepairService();\n"
     "  boringServeWatch.forget();\n"
     "  return ok && !await boringServiceDown();\n"
@@ -4614,6 +4622,52 @@ PATCHES += [
      "the lockout's words on the Controller (1.8.1)"),
     ("src/client.rs", _LOGIN_MAP, LOCKED_MAP + _LOGIN_MAP, "the lockout shows as a wait for Allow (1.8.1)"),
 ]
+# --- 1.8.2: Quit never takes a Mac off the network ---------------------------------------------
+# Upstream's tray item "Stop service" runs uninstall_service, and on macOS that runs uninstall.scpt:
+# both launchd plists deleted, so the Mac stays off the Hosted servers until someone puts them back
+# (seen on a church Mac after a Quit). On macOS the item is Quit and closes the menu bar icon only;
+# the background service keeps running. Turning Remote access off (stop-service) no longer uninstalls
+# either: the service reads the option and stops letting computers in, plists and jobs untouched.
+_TRAY_LABEL = '        Some(MenuItem::new(translate("Stop service".to_owned()), true, None))\n'
+TRAY_LABEL = (
+    "        // boring-remote (1.8.2): on macOS this is Quit, the menu bar icon only.\n"
+    "        Some(MenuItem::new(\n"
+    "            translate(if cfg!(target_os = \"macos\") { \"Quit\" } else { \"Stop service\" }.to_owned()),\n"
+    "            true,\n"
+    "            None,\n"
+    "        ))\n")
+_TRAY_QUIT = ("                    if !crate::platform::uninstall_service(false, false) {\n"
+              "                        *control_flow = ControlFlow::Exit;\n"
+              "                    }\n")
+TRAY_QUIT = (
+    "                    // boring-remote (1.8.2): on macOS Quit closes the menu bar icon only. The\n"
+    "                    // background service keeps running and this Mac stays reachable; nothing here\n"
+    "                    // touches its launchd plists (uninstall.scpt deletes them).\n"
+    "                    #[cfg(target_os = \"macos\")]\n"
+    "                    {\n"
+    "                        *control_flow = ControlFlow::Exit;\n"
+    "                    }\n"
+    "                    #[cfg(not(target_os = \"macos\"))]\n"
+    "                    if !crate::platform::uninstall_service(false, false) {\n"
+    "                        *control_flow = ControlFlow::Exit;\n"
+    "                    }\n")
+_STOP_MAC = ("        #[cfg(target_os = \"macos\")]\n"
+             "        {\n"
+             "            let is_stop = value == \"Y\";\n"
+             "            if is_stop && crate::platform::uninstall_service(true, false) {\n"
+             "                return;\n"
+             "            }\n"
+             "        }\n")
+STOP_MAC = (
+    "        // boring-remote (1.8.2): on macOS Remote access off is the option alone. The service reads\n"
+    "        // it and stops letting computers in; its launchd plists and jobs stay, so on again needs\n"
+    "        // no admin prompt and nothing can leave a Mac uninstalled.\n")
+PATCHES += [
+    ("src/tray.rs", _TRAY_LABEL, TRAY_LABEL, "macOS tray item is Quit (1.8.2)"),
+    ("src/tray.rs", _TRAY_QUIT, TRAY_QUIT, "macOS tray Quit never uninstalls the service (1.8.2)"),
+    ("src/ui_interface.rs", _STOP_MAC, STOP_MAC, "macOS Remote access off never uninstalls the service (1.8.2)"),
+]
+
 COPIES = [
     ("msi/WixUIBannerBmp.bmp", f"{MSI}/Resources/WixUIBannerBmp.bmp", "MSI banner art, 493x58"),
     ("msi/WixUIDialogBmp.bmp", f"{MSI}/Resources/WixUIDialogBmp.bmp", "MSI dialog art, 493x312"),
@@ -4714,6 +4768,8 @@ def _patch(text, old, new):
 # Anchors that must be in their file exactly once (review L5): a second copy would put a trust
 # hook in twice, or somewhere the checks don't look. A count over one is a moved target.
 ONCE = {
+    "macOS tray Quit never uninstalls the service (1.8.2)",
+    "macOS Remote access off never uninstalls the service (1.8.2)",
     "password logins stop after 5 wrong in 15 minutes (1.8.1)",
     "a wrong password counts toward the lockout (1.8.1)",
     "the daemon refuses a weak typed password (1.8.1)",

@@ -482,6 +482,18 @@ void main() {
     expect(find.text(serviceCopy['down']!), findsNothing);
   });
 
+  testWidgets('the background service: a service that stops while Home is open shows Start it', (tester) async {
+    var down = false;
+    await tester.pumpWidget(hostAny(ServiceDownNotice(
+        isDown: () async => down, start: () async => true, recheckEvery: const Duration(seconds: 10))));
+    await tester.pump();
+    expect(find.text(serviceCopy['down']!), findsNothing);
+    down = true;
+    await tester.pump(const Duration(seconds: 11));
+    await tester.pump();
+    expect(find.byKey(ServiceDownNotice.startKey), findsOneWidget);
+  });
+
   testWidgets('the background service: says so when Start it didn\'t work, and shows nothing when it runs', (tester) async {
     await tester.pumpWidget(hostAny(ServiceDownNotice(isDown: () async => true, start: () async => false)));
     await tester.pump();
