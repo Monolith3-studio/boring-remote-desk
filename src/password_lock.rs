@@ -16,7 +16,7 @@
 //!   Target, so a fresh install is reachable but not open. `GENERATED_OPTION` stays as a record of
 //!   which kind of password is set (generated or typed); nothing gates on it any more.
 //! - `typed_password_problem` (decision 2): a typed permanent password counts the same as a
-//!   generated one, if it has 12+ characters, a letter and a digit, isn't trivially weak and doesn't
+//!   generated one, if it has 8+ characters, a letter and a digit, isn't trivially weak and doesn't
 //!   hold the Machine ID. The daemon checks it again on its IPC write (rebrand TYPED_GUARD).
 //! - `Lockout` (decision 3): 5 wrong permanent passwords from any source within 15 minutes stop all
 //!   password logins to this Target for 30 minutes; a click (Allow) here still works. Kept in a
@@ -53,8 +53,8 @@ pub const GENERATED_CONFIG: &str = "boring-generated-password";
 pub const GENERATED_OPTION: &str = "boring-password-generated";
 
 /// A typed password (decision 2): at least this many characters.
-pub const MIN_TYPED_LEN: usize = 12;
-pub const TOO_SHORT: &str = "Use at least 12 characters.";
+pub const MIN_TYPED_LEN: usize = 8;
+pub const TOO_SHORT: &str = "Use at least 8 characters.";
 pub const LETTER_AND_DIGIT: &str = "Use at least one letter and one number.";
 pub const TOO_WEAK: &str = "That one's too easy to guess. Try something less obvious.";
 pub const HAS_MACHINE_ID: &str = "Leave this computer's Machine ID out of it.";
@@ -505,15 +505,18 @@ mod tests {
     const ID: &str = "296314610";
 
     #[test]
-    fn a_typed_password_needs_12_characters_a_letter_and_a_digit() {
-        assert_eq!(typed_password_problem("Tr0ut-river", ID), Some(TOO_SHORT), "11 characters");
-        assert_eq!(typed_password_problem("Tr0ut-river9", ID), None, "12 is enough");
+    fn a_typed_password_needs_8_characters_a_letter_and_a_digit() {
+        // Owner decision (1.8.2): 8, down from 1.8.1's 12.
+        assert_eq!(typed_password_problem("Tr0ut-r", ID), Some(TOO_SHORT), "7 characters");
+        assert_eq!(typed_password_problem("Tr0ut-r9", ID), None, "8 is enough");
+        assert_eq!(typed_password_problem("Tr0ut-river9", ID), None);
         assert_eq!(typed_password_problem("trout river by the bridge", ID), Some(LETTER_AND_DIGIT));
         assert_eq!(typed_password_problem("8675309 1984 2001", ID), Some(LETTER_AND_DIGIT));
         assert_eq!(typed_password_problem("", ID), Some(TOO_SHORT));
-        // Characters, not bytes: 12 accented letters and a digit are 12+ characters.
-        assert_eq!(typed_password_problem("crème-brûlée9", ID), None);
-        assert_eq!(typed_password_problem("ééééé1", ID), Some(TOO_SHORT), "12 bytes, 6 characters");
+        // Characters, not bytes.
+        assert_eq!(typed_password_problem("crème-9", ID), Some(TOO_SHORT), "9 bytes, 7 characters");
+        assert_eq!(typed_password_problem("crème-b9", ID), None);
+        assert_eq!(typed_password_problem("brûlée9", ID), Some(TOO_SHORT));
     }
 
     #[test]
@@ -523,10 +526,13 @@ mod tests {
             "123456789012a", "abcdefghijk1", "a123456789012", "9876543210987z", // runs
             "abab12abab12", "ab1ab1ab1ab1", "a1a1a1a1a1a1", // a short block repeated
             "password1234", "Password2026!", "qwerty123456", "letmein12345", "boringremote1",
+            // the same at 8 characters
+            "aaaaaaa1", "a1234567", "abcdefg1", "7654321z", "ab12ab12", "a1a1a1a1",
+            "password1", "qwerty12", "admin123",
         ] {
             assert_eq!(typed_password_problem(weak, ID), Some(TOO_WEAK), "{weak}");
         }
-        for fine in ["Tr0ut-river9", "church-sound-booth-7", "my password is 4 hymns", "Zq8vT3mkLp2w"] {
+        for fine in ["Tr0ut-river9", "church-sound-booth-7", "my password is 4 hymns", "Zq8vT3mkLp2w", "Tr0ut-r9", "hymn4you"] {
             assert_eq!(typed_password_problem(fine, ID), None, "{fine}");
         }
     }

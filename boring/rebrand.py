@@ -4225,8 +4225,8 @@ PATCHES += [
      "    // boring-remote (1.8.1, decision 2): a letter and a digit; the service checks letters and the rest\n",
      "typed password: a letter, either case"),
     (HOME, "    MinCharactersValidationRule(8),\n",
-     "    MinCharactersValidationRule(12), // boring-remote (1.8.1, decision 2): typed passwords 12+\n",
-     "typed password needs 12+ characters"),
+     "    MinCharactersValidationRule(8), // boring-remote (1.8.2, owner decision): typed passwords 8+\n",
+     "typed password needs 8+ characters"),
     (HOME, "          onPressed: canSubmit ? submit : null,\n        );\n",
      "          onPressed: canSubmit ? submit : null,\n          isOutline: true,\n        );\n",
      "OK is the secondary action; Generate/Reset is the main one"),
@@ -4540,7 +4540,7 @@ _PW_DISABLED = ('                        log::warn!("Changing permanent password
                 "                        updated = false;\n")
 TYPED_GUARD = (
     "                    } else if !crate::password_lock::typed_write_allowed(&value) {\n"
-    "                        // boring-remote (1.8.1, decision 2): 12+ characters, a letter and a digit, not\n"
+    "                        // boring-remote (1.8.1/1.8.2): 8+ characters, a letter and a digit, not\n"
     "                        // trivially weak, not the Machine ID. Removing it (\"\") is always allowed.\n"
     "                        log::warn!(\"typed permanent password refused: too weak\");\n"
     "                        updated = false;\n")

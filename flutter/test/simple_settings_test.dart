@@ -275,11 +275,11 @@ void main() {
   });
 
   testWidgets('a typed password the service refuses says why and keeps the field', (tester) async {
-    await tester.pumpWidget(host(settings(setPassword: (_) async => 'Use at least 12 characters.')));
+    await tester.pumpWidget(host(settings(setPassword: (_) async => 'Use at least 8 characters.')));
     await tester.enterText(find.byKey(UnattendedPasswordPanel.typedKey), 'short1');
     await tester.tap(find.byKey(UnattendedPasswordPanel.saveKey));
     await tester.pump();
-    expect(find.text('Use at least 12 characters.'), findsOneWidget);
+    expect(find.text('Use at least 8 characters.'), findsOneWidget);
     expect(find.text(passwordCopy['saved']!), findsNothing);
     expect(find.byKey(UnattendedPasswordPanel.typedKey), findsOneWidget);
   });

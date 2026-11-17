@@ -14,7 +14,7 @@ const kBoringPasswordGenerated = 'boring-password-generated';
 const passwordCopy = <String, String>{
   'choose': 'Type your own or Generate one.',
   'typed.label': 'Password',
-  'typed.hint': 'At least 12 characters, with a letter and a number',
+  'typed.hint': 'At least 8 characters, with a letter and a number',
   'show': 'Show',
   'hide': 'Hide',
   'save': 'Save',
@@ -38,7 +38,7 @@ const passwordCopy = <String, String>{
 /// The Unattended Password (1.8 ticket 05, 1.8.1 owner decision 2): type your own, or Boring Remote
 /// makes one (20 characters from the OS's random source) and shows it here once with Copy. Either
 /// way the service keeps only its salted hash, so nobody can read it back later. A typed one has to
-/// pass the service's rules (12+ characters, a letter and a digit, not trivially weak, not the
+/// pass the service's rules (8+ characters, a letter and a digit, not trivially weak, not the
 /// Machine ID); [setTyped] returns what to tell the person when it doesn't. Replacing one asks
 /// first, and can remove every Trusted Controller with it.
 /// Bridge-free: [generate] asks the service to set a new one and returns it, or '' if it said no.

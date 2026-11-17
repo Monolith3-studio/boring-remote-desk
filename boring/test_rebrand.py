@@ -1065,7 +1065,7 @@ class RebrandSeam(unittest.TestCase):
     IPC_GUARDED = "a remote session can't change the password, PIN or security options"
     GENERATOR = "generated password: OS RNG, 16+ characters, no look-alike characters, wired to Set Password"
     SYNC_GUARDED = "a remote session can't replace the whole config (Data::SyncConfig refused)"
-    TYPED = ("a typed password counts like a generated one once it has 12+ characters, a letter and a digit, isn't "
+    TYPED = ("a typed password counts like a generated one once it has 8+ characters, a letter and a digit, isn't "
              "trivially weak and doesn't hold the Machine ID; the service checks it on every path; Generate stays "
              "(1.8.1 decision 2)")
     SHOWN_ONCE = "the new password closes only on I've saved it, and Reset asks before replacing"
@@ -1218,9 +1218,14 @@ class RebrandSeam(unittest.TestCase):
         self.assert_check_fails(self.SYNC_GUARDED)
 
     def test_short_typed_password_fails_check(self):
-        # 1.8.0 asked 16+ here; 1.8.1 decision 2 is 12+ (rewritten, not dropped).
+        # 1.8.0 asked 16+ here, 1.8.1 12+; the owner's 1.8.2 decision is 8+ (rewritten, not dropped).
         self.rebrand()
-        self.edit(rebrand.HOME, "MinCharactersValidationRule(12)", "MinCharactersValidationRule(8)")
+        self.edit(rebrand.HOME, "MinCharactersValidationRule(8)", "MinCharactersValidationRule(6)")
+        self.assert_check_fails(self.TYPED)
+
+    def test_typed_minimum_other_than_8_fails_check(self):
+        self.rebrand()
+        self.edit("src/password_lock.rs", "pub const MIN_TYPED_LEN: usize = 8;", "pub const MIN_TYPED_LEN: usize = 6;")
         self.assert_check_fails(self.TYPED)
 
     def test_daemon_taking_a_weak_typed_password_fails_check(self):

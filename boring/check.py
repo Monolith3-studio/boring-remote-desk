@@ -2188,10 +2188,10 @@ def password_lock_checks(c, locked):
     arm = ipc[ipc.find('} else if name == "permanent-password" {'):]
     arm = arm[:arm.find("} else if name == \"salt\"")]
     typed_why = []
-    if not (sizes and min(sizes) >= 12 and 0 <= validate < dialog.find("mainSetTypedPermanentPassword(password: pass)")
+    if not (sizes and min(sizes) >= 8 and 0 <= validate < dialog.find("mainSetTypedPermanentPassword(password: pass)")
             and actions is not None and 'permanentPasswordSet ? "Reset" : "Generate"' in dialog):
         typed_why.append(f"Set Password: min length {sizes}, through the service's rules, Generate last {actions is not None}")
-    if not (min_len and int(min_len.group(1)) >= 12 and "if chars.len() < MIN_TYPED_LEN {" in problem
+    if not (min_len and int(min_len.group(1)) == 8 and "if chars.len() < MIN_TYPED_LEN {" in problem
             and "is_alphabetic()" in problem and "is_ascii_digit()" in problem and "machine_id" in problem
             and "trivially_weak(&chars)" in problem):
         typed_why.append("typed_password_problem doesn't hold the rules")
@@ -2206,7 +2206,7 @@ def password_lock_checks(c, locked):
     if (home + c.read(rebrand.SETTINGS)).count("setPassword: (p) => bind.mainSetTypedPermanentPassword(password: p),") != 2 \
             or "pub fn main_set_typed_permanent_password(password: String) -> String {" not in c.read("src/flutter_ffi.rs"):
         typed_why.append("Settings and Setup don't take a typed password")
-    c.fact("a typed password counts like a generated one once it has 12+ characters, a letter and a digit, isn't "
+    c.fact("a typed password counts like a generated one once it has 8+ characters, a letter and a digit, isn't "
            "trivially weak and doesn't hold the Machine ID; the service checks it on every path; Generate stays "
            "(1.8.1 decision 2)", not typed_why, "; ".join(typed_why))
 
