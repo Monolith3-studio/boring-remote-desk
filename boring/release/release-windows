@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Windows release, local (ticket 11; replaces the deleted boring-build.yml Windows job).
+
+  release-windows build [--host H] [--branch B] [--ref SHA] <out dir>
+      Starts C:\\BoringBuild\\scripts\\build-all.ps1 on the Windows build PC over SSH (detached,
+      so it survives the session; setup in C:\\BoringBuild\\SETUP.md), waits for "ALL DONE",
+      then copies the MSI back as <out>/BoringRemote-<v>-windows-x64.msi and checks its sha256.
+
+  release-windows feed <mac release dir> <msi> <out dir>
+      Copies the Mac version file + update package into <out>, adds or replaces the
+      "windows" entry for <msi> (version from its name, which may differ from the Mac one),
+      clears the signatures. Then: boring/release/sign-release <out>   (fills both sigs).
+
+Publishing stays by hand: MSI to boringlabs.online/downloads/ (in-app updater, update_feed.rs)
+and updates.boringlabs.online/remote/ (install.ps1), feed + .sig through the site repo.
+"""
+import hashlib
+import json
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+HOST = "Jason@100.88.239.6"  # m1-d2 on the tailnet
+VERSION_FILE = "the-boring-remote-version.json"
+MSI_NAME = re.compile(r"^BoringRemote-(\d+\.\d+\.\d+)-windows-x64(?:-unsigned)?\.msi$")
+DONE = re.compile(r"ALL (DONE|FAILED)[^\r\n]*")
+
+
+class ReleaseError(Exception):
+    pass
+
+
+def sha256(p):
+    return hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()
+
+
+def add_windows_entry(mac_dir, msi, out):
+    mac_dir, msi, out = pathlib.Path(mac_dir), pathlib.Path(msi), pathlib.Path(out)
+    m = MSI_NAME.match(msi.name)
+    if not m:
+        raise ReleaseError(f"MSI name '{msi.name}' is not BoringRemote-X.Y.Z-windows-x64.msi")
+    ver = m.group(1)
+    data = json.loads((mac_dir / VERSION_FILE).read_text())
+    pkg = mac_dir / f"BoringRemote-{data['version']}-macos-arm64.app.tar.xz"
+    if sha256(pkg) != data.get("package_sha256"):
+        raise ReleaseError(f"package_sha256 does not match {pkg.name}")
+    out.mkdir(parents=True, exist_ok=True)
+    name = f"BoringRemote-{ver}-windows-x64.msi"
+    if (out / name).resolve() != msi.resolve():
+        shutil.copyfile(msi, out / name)
+    if (out / pkg.name).resolve() != pkg.resolve():
+        shutil.copyfile(pkg, out / pkg.name)
+    data["package_sig"] = ""
+    data["windows"] = {"version": ver, "url": f"https://boringlabs.online/downloads/{name}",
+                       "sha256": sha256(out / name), "sig": ""}
+    (out / VERSION_FILE).write_text(json.dumps(data, separators=(",", ":")) + "\n")
+    (out / (VERSION_FILE + ".sig")).unlink(missing_ok=True)
+    return out / VERSION_FILE
+
+
+def ssh(host, ps):
+    r = subprocess.run(["ssh", "-o", "BatchMode=yes", host, ps], capture_output=True, text=True)
+    return r.returncode, r.stdout
+
+
+def build(host, branch, ref, out):
+    args = f"-Branch {branch}" + (f" -Ref {ref}" if ref else "")
+    log = r"C:\BoringBuild\logs\build-all.log"
+    rc, o = ssh(host, f"Remove-Item {log} -ErrorAction SilentlyContinue; "
+                      rf"powershell -NoProfile -ExecutionPolicy Bypass -File C:\BoringBuild\scripts\launch.ps1 build-all.ps1 {args}")
+    if rc or "rc=0" not in o:
+        raise ReleaseError(f"launch failed: {o.strip()}")
+    print(o.strip(), flush=True)
+    while True:
+        time.sleep(60)
+        _, o = ssh(host, f"Get-Content {log} -Tail 3 -ErrorAction SilentlyContinue")
+        m = DONE.search(o)
+        if m:
+            print(m.group(0), flush=True)
+            if m.group(1) == "FAILED":
+                raise ReleaseError(f"Windows build failed; logs in C:\\BoringBuild\\logs on {host}")
+            break
+    _, o = ssh(host, r"Get-ChildItem C:\BoringBuild\out\*-unsigned.msi | Sort LastWriteTime | Select -Last 1 -Expand Name")
+    remote = o.strip()
+    m = MSI_NAME.match(remote)
+    if not m:
+        raise ReleaseError(f"no MSI in C:\\BoringBuild\\out (got '{remote}')")
+    _, want = ssh(host, rf"(Get-Content C:\BoringBuild\out\{remote}.sha256).Split(' ')[0]")
+    out = pathlib.Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    dest = out / f"BoringRemote-{m.group(1)}-windows-x64.msi"
+    subprocess.run(["scp", "-q", f"{host}:C:/BoringBuild/out/{remote}", str(dest)], check=True)
+    if sha256(dest) != want.strip():
+        raise ReleaseError(f"sha256 of copied {dest.name} does not match the build PC's")
+    print(f"release-windows: {dest} {sha256(dest)}")
+    return dest
+
+
+def main(argv):
+    a = argv[1:]
+    try:
+        if a[:1] == ["feed"] and len(a) == 4:
+            print(add_windows_entry(*a[1:]).read_text(), end="")
+            print(f"release-windows: then: boring/release/sign-release {a[3]}")
+            return 0
+        if a[:1] == ["build"]:
+            opts = {"--host": HOST, "--branch": "", "--ref": ""}
+            rest = a[1:]
+            while rest and rest[0] in opts and len(rest) > 1:
+                opts[rest[0]], rest = rest[1], rest[2:]
+            if len(rest) == 1 and opts["--branch"]:
+                build(opts["--host"], opts["--branch"], opts["--ref"], rest[0])
+                return 0
+    except ReleaseError as e:
+        print(f"release-windows: {e}", file=sys.stderr)
+        return 1
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

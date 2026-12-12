@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -293,12 +294,20 @@ String machineIdOfflineWords(String one) =>
     "Boring Remote's background service is running.";
 
 /// 1.8.1: what Home says while the background service that serves sessions isn't running.
-const serviceCopy = <String, String>{
+/// 1.8.3: Windows shows it too, with its own last two lines.
+Map<String, String> get serviceCopy => Platform.isWindows ? _serviceCopyWindows : _serviceCopyMac;
+const _serviceCopyMac = <String, String>{
   'down': "Other computers can't reach this one right now. Boring Remote's background service is off or not running.",
   'start': 'Start it',
   'starting': 'Starting… macOS asks for your password.',
   'failed': "That didn't work. Quit Boring Remote, drag it from the download into Applications again, "
       'open it, then click Start it.',
+};
+const _serviceCopyWindows = <String, String>{
+  'down': "Other computers can't reach this one right now. Boring Remote's background service is off or not running.",
+  'start': 'Start it',
+  'starting': 'Starting… click Yes if Windows asks.',
+  'failed': "That didn't work. Run the Boring Remote installer again, then click Start it.",
 };
 
 /// 1.8.1: Home's notice while the background service is down. [isDown] is checked when it shows;
