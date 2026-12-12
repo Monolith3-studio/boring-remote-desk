@@ -233,15 +233,39 @@ PROTOCOL_HASHES = pathlib.Path(__file__).resolve().parent / "protocol.sha256"
 # renumbering or retyping them there (onto a number upstream may use) fails until this changes
 # too, on purpose: it is a protocol change for trusted Controllers (boring/REBASE.md).
 OUR_PROTO_FIELDS = ("  bytes boring_controller_pk = 1000;\n", "  bytes boring_login_sig = 1001;\n")
+# 1.9.0 (ADR 0006): Headless access's LoginRequest field and run-command messages
+# (rebrand.HEADLESS_PROTO), pinned the same way and for the same reason: an older Target ignores
+# them, and changing a number is a protocol change between Controller and Target.
+HEADLESS_PROTO_LINES = (
+    "bool boring_headless = 1002;",
+    "HeadlessRun boring_headless_run = 1000;", "HeadlessInput boring_headless_input = 1001;",
+    "HeadlessOutput boring_headless_output = 1002;", "HeadlessExit boring_headless_exit = 1003;",
+    "message HeadlessRun {", "repeated string argv = 1;", "uint32 timeout_secs = 2;", "bool stdin = 3;",
+    "message HeadlessInput {", "bytes data = 1;", "bool eof = 2;",
+    "message HeadlessOutput {", "bool stderr = 1;", "bytes data = 2;",
+    "message HeadlessExit {", "int32 code = 1;", "bool timed_out = 2;", "string refused = 3;",
+)
+
+
+def headless_proto_lines():
+    """The field and message lines rebrand.HEADLESS_PROTO adds, comments and indentation dropped."""
+    lines = []
+    for _, old, new, _ in rebrand.HEADLESS_PROTO:
+        for l in new.splitlines(keepends=True):
+            code = l.split("//", 1)[0].strip()
+            if code and code != "}" and l not in old:
+                lines.append(code)
+    return tuple(lines)
 
 
 def protocol_matches(root):
-    """(ok, why): the tree's .proto files are exactly those in protocol.sha256, plus our one addition.
+    """(ok, why): the tree's .proto files are exactly those in protocol.sha256, plus our additions.
 
     The hashes are upstream's at our base, taken with LF endings so a CRLF checkout matches; a
     rebase that changes a proto updates them (boring/REBASE.md). Our only change is
-    rebrand.PROTO_PATCH (two LoginRequest fields, ticket 06): it has to be there exactly once,
-    and with it undone the file has to hash to upstream's, so nothing else in it moved."""
+    rebrand.PROTO_PATCH (two LoginRequest fields, ticket 06) and rebrand.HEADLESS_PROTO (1.9.0):
+    each has to be there exactly once, and with them undone the file has to hash to upstream's, so
+    nothing else in it moved."""
     want = dict(reversed(l.split(maxsplit=1)) for l in PROTOCOL_HASHES.read_text().splitlines() if l.strip())
     rel_ours, old, new, _ = rebrand.PROTO_PATCH
     have, why = {}, []
@@ -249,6 +273,9 @@ def protocol_matches(root):
                    if l.strip() and not l.lstrip().startswith(("//", "}")) and l not in old)
     if fields != OUR_PROTO_FIELDS or old != "  string avatar = 17;\n}\n":
         why.append(f"our LoginRequest fields aren't the pinned ones: {fields}")
+    if headless_proto_lines() != HEADLESS_PROTO_LINES:
+        why.append(f"headless access messages aren't the pinned ones: {headless_proto_lines()}")
+    ours = [rebrand.PROTO_PATCH, *rebrand.HEADLESS_PROTO]
     for p in root.rglob("*.proto"):
         rel = p.relative_to(root).as_posix()
         if not p.is_file() or rel.startswith(("target/", ".git/")):
@@ -256,9 +283,11 @@ def protocol_matches(root):
         data = p.read_bytes().replace(b"\r\n", b"\n")
         if rel == rel_ours:
             text = data.decode("utf-8")
-            if text.count(new) != 1:
-                why.append(f"{rel}: our LoginRequest fields missing or changed")
-            data = text.replace(new, old, 1).encode("utf-8")
+            for _, o, n, what in reversed(ours):  # each patch's anchor is the text before it
+                if text.count(n) != 1:
+                    why.append(f"{rel}: {what}: missing or changed")
+                text = text.replace(n, o, 1)
+            data = text.encode("utf-8")
         have[rel] = hashlib.sha256(data).hexdigest()
     bad = sorted(f for f in want.keys() | have.keys() if want.get(f) != have.get(f))
     return not bad and not why, ", ".join(why + bad)
@@ -3008,6 +3037,48 @@ def config_kept_checks(c, cfg):
            f"script removes {sorted(removed)}, wipes {wipes[:5]}")
 
 
+HEADLESS_RS = "src/headless.rs"
+HEADLESS_ENABLED = 'pub fn enabled() -> bool {\n    Config::get_option(OPTION_ENABLE_HEADLESS) == "Y"\n}'
+# Reads that would make an unset enable-headless count as on (upstream's enable-* rule).
+HEADLESS_DEFAULT_ON = re.compile(r"(option2bool|get_bool_option|mainGetBoolOption\w*)\(\s*[^)]*"
+                                 r"(enable-headless|OPTION_ENABLE_HEADLESS|kOptionEnableHeadless)")
+
+
+def headless_checks(c):
+    """1.9.0 (ADR 0006): Headless access is off unless switched on, and its hooks landed."""
+    cfg = c.read(rebrand.HBB)
+    rs = c.read(HEADLESS_RS)
+    preset = {k: rust_map(cfg, k).get("enable-headless") for k in ("OVERWRITE_SETTINGS", "DEFAULT_SETTINGS")}
+    hits = []
+    for base in ("src", "libs", "flutter/lib"):
+        for p in sorted((c.root / base).rglob("*")):
+            if p.suffix in (".rs", ".dart") and p.is_file():
+                text = p.read_text(encoding="utf-8", errors="replace")
+                hits += [f"{p.relative_to(c.root)}: {m.group(0)}" for m in HEADLESS_DEFAULT_ON.finditer(text)]
+    c.fact("enable-headless defaults to off (1.9.0)",
+           'pub const OPTION_ENABLE_HEADLESS: &str = "enable-headless";' in rs and HEADLESS_ENABLED in rs
+           and preset["OVERWRITE_SETTINGS"] is None and preset["DEFAULT_SETTINGS"] in (None, "N") and not hits,
+           f"preset {preset}; " + "; ".join(hits[:5]))
+    conn = c.read("src/server/connection.rs")
+    hooks = [
+        ("src/lib.rs", "mod headless;"),
+        ("src/core_main.rs", "std::process::exit(crate::headless::cli::main(&args[1..]));"),
+        ("src/client.rs", "pub boring_headless: bool,"),
+        ("src/client.rs", "lr.boring_headless = self.boring_headless;"),
+        ("src/server/connection.rs", "crate::headless::target::refusal(&lr)"),
+        ("src/server/connection.rs", "if let Some(message::Union::BoringHeadlessRun(run)) = &msg.union {"),
+        ("src/server/connection.rs", "platform_additions.insert(crate::headless::PEER_FLAG.into(), json!(true));"),
+    ]
+    missing = [f"{rel}: {needle}" for rel, needle in hooks if needle not in c.read(rel)]
+    refuse, password = conn.find("crate::headless::target::refusal(&lr)"), conn.find("self.validate_password(")
+    if not 0 <= refuse < password:
+        missing.append("connection.rs: the switch is checked before the password")
+    c.fact("headless access hooks landed; the switch is checked before the password (1.9.0)",
+           not missing, "; ".join(missing))
+    c.fact("headless access messages are the pinned ones (1.9.0)", headless_proto_lines() == HEADLESS_PROTO_LINES,
+           str(headless_proto_lines()))
+
+
 def run_checks(root):
     c = Check(root)
     workflow_guard(c)
@@ -3216,8 +3287,10 @@ def run_checks(root):
     look_checks(c)  # v1.7 review: nothing left in the RustDesk look
     direct_first_checks(c)
 
-    # protocol: every .proto in the tree is upstream's, byte for byte, except our two LoginRequest fields
-    c.fact("protocol files are upstream's plus our two LoginRequest fields (boring/protocol.sha256)",
+    headless_checks(c)  # 1.9.0, ADR 0006
+
+    # protocol: every .proto in the tree is upstream's, byte for byte, except our pinned additions
+    c.fact("protocol files are upstream's plus our LoginRequest fields and headless messages (boring/protocol.sha256)",
            *protocol_matches(c.root))
 
     print(f"rebrand check: {c.passed} passed, {c.failed} failed")

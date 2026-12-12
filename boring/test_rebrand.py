@@ -64,7 +64,7 @@ WHITELIST_FIRST = "a whitelist the buyer sets is still checked first on incoming
 REMOTE_CONFIG = "allow-remote-config-modification locked off (a UI hint; the session guard holds the settings)"
 HBB = rebrand.HBB
 INSTALL_SH = "src/platform/privileges_scripts/install-update.sh"
-PROTOCOL = "protocol files are upstream's plus our two LoginRequest fields (boring/protocol.sha256)"
+PROTOCOL = "protocol files are upstream's plus our LoginRequest fields and headless messages (boring/protocol.sha256)"
 
 
 def export_clean_tree(dest):
@@ -1520,6 +1520,26 @@ class RebrandSeam(unittest.TestCase):
         self.rebrand()
         self.edit("libs/base/protos/message.proto", rebrand.PROTO_FIELDS,
                   rebrand.PROTO_FIELDS + "  bytes sneaky = 1002;\n")
+        self.assert_check_fails(PROTOCOL)
+
+    # --- 1.9.0: Headless access (ADR 0006) ------------------------------------------------
+    HEADLESS_OFF = "enable-headless defaults to off (1.9.0)"
+
+    def test_headless_switch_read_the_enable_star_way_fails_check(self):
+        # upstream's option2bool reads an unset enable-* option as on
+        self.rebrand()
+        self.edit(check.HEADLESS_RS, 'Config::get_option(OPTION_ENABLE_HEADLESS) == "Y"',
+                  "hbb_common::config::option2bool(OPTION_ENABLE_HEADLESS, &Config::get_option(OPTION_ENABLE_HEADLESS))")
+        self.assert_check_fails(self.HEADLESS_OFF)
+
+    def test_headless_switch_locked_on_fails_check(self):
+        self.rebrand()
+        self.edit(HBB, '("direct-server", "Y")', '("direct-server", "Y"), ("enable-headless", "Y")')
+        self.assert_check_fails(self.HEADLESS_OFF)
+
+    def test_renumbered_headless_message_fails_check(self):
+        self.rebrand()
+        self.edit("libs/base/protos/message.proto", "boring_headless_run = 1000;", "boring_headless_run = 34;")
         self.assert_check_fails(PROTOCOL)
 
     # --- ticket 07: the Hosted path (ADR 0005) ----------------------------------------

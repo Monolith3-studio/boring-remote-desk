@@ -1,0 +1,33 @@
+//! boring-remote (1.9.0, ADR 0006): Headless access. A Controller runs `--headless <verb>` from a
+//! script and a Target with the switch on answers it, with no window on either side.
+//!
+//! `cli` is the Controller (one function per verb), `target` the Target's handler inside its server
+//! connection. Both are wired into upstream files by boring/rebrand.py (HEADLESS_* patches).
+
+pub mod cli;
+pub mod target;
+
+use hbb_common::config::Config;
+
+/// The Target's switch. Default off: upstream's `option2bool` reads an unset `enable-*` option as
+/// on, so this one is only ever read by [`enabled`].
+pub const OPTION_ENABLE_HEADLESS: &str = "enable-headless";
+
+/// Set in PeerInfo's platform additions when a Target serves a headless session. A Target older
+/// than 1.9.0 ignores the login's `boring_headless` and would answer as a plain file transfer.
+pub const PEER_FLAG: &str = "boring_headless";
+
+/// The Target's answer to a headless login while the switch is off. The Controller prints it.
+pub const OFF_ERROR: &str =
+    "Headless access is off on this Target. Turn it on there: Settings > Security > Advanced > Headless access.";
+
+/// Exit codes the CLI reserves; anything else from `exec` is the command's own.
+#[allow(dead_code)] // exec --timeout (ticket 02)
+pub const EXIT_TIMEOUT: i32 = 124;
+pub const EXIT_REFUSED: i32 = 125;
+pub const EXIT_AUTH: i32 = 126;
+pub const EXIT_OFFLINE: i32 = 127;
+
+pub fn enabled() -> bool {
+    Config::get_option(OPTION_ENABLE_HEADLESS) == "Y"
+}

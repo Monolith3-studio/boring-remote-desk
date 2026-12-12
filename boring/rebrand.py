@@ -4706,6 +4706,125 @@ PATCHES += [
     ("src/ui_interface.rs", _STOP_WIN, STOP_WIN, "Windows Remote access off never uninstalls the service (1.8.3)"),
 ]
 
+# --- 1.9.0: Headless access (ADR 0006) -----------------------------------------------------------
+# A Controller runs `--headless <verb>` with no window anywhere; the Target answers only with its
+# Headless access switch on (enable-headless, default off: src/headless.rs). The verbs live in
+# src/headless/cli.rs (Controller) and src/headless/target.rs (Target); upstream files get thin hooks
+# only. A headless session logs in as a file-transfer session marked boring_headless, so the Target
+# never starts screen capture, and the existing file-transfer messages serve get/put later.
+# Protocol: one LoginRequest field and the run-command messages, numbered far from upstream's like
+# ticket 06's. check.py undoes these too before hashing, and pins their lines (HEADLESS_PROTO).
+HEADLESS_LOGIN_FIELD = (
+    "  // boring-remote (1.9.0, ADR 0006): a headless session (src/headless.rs). An older Target\n"
+    "  // ignores it and the Controller refuses that Target (no boring_headless in PeerInfo).\n"
+    "  bool boring_headless = 1002;\n")
+HEADLESS_UNION = (
+    "    // boring-remote (1.9.0, ADR 0006): headless run-command messages (src/headless/).\n"
+    "    HeadlessRun boring_headless_run = 1000;\n"
+    "    HeadlessInput boring_headless_input = 1001;\n"
+    "    HeadlessOutput boring_headless_output = 1002;\n"
+    "    HeadlessExit boring_headless_exit = 1003;\n")
+HEADLESS_MESSAGES = (
+    "\n"
+    "// boring-remote (1.9.0, ADR 0006): run one command on a Target, plain pipes, no PTY.\n"
+    "// Controller -> Target: HeadlessRun, then HeadlessInput chunks (stdin, eof last).\n"
+    "// Target -> Controller: HeadlessOutput chunks as they come, then one HeadlessExit.\n"
+    "message HeadlessRun {\n"
+    "  repeated string argv = 1;\n"
+    "  uint32 timeout_secs = 2;  // 0: the Target's default\n"
+    "  bool stdin = 3;           // HeadlessInput follows; otherwise stdin is empty\n"
+    "}\n"
+    "\n"
+    "message HeadlessInput {\n"
+    "  bytes data = 1;\n"
+    "  bool eof = 2;\n"
+    "}\n"
+    "\n"
+    "message HeadlessOutput {\n"
+    "  bool stderr = 1;\n"
+    "  bytes data = 2;\n"
+    "}\n"
+    "\n"
+    "message HeadlessExit {\n"
+    "  int32 code = 1;\n"
+    "  bool timed_out = 2;  // killed on the Target after timeout_secs\n"
+    "  string refused = 3;  // why it never ran; code is then meaningless\n"
+    "}\n")
+# Field order in a .proto is free, so the field goes at LoginRequest's top: PROTO_PATCH owns its end.
+_LOGIN_TOP = "message LoginRequest {\n  string username = 1;\n"
+_MESSAGE_END = "    PortForwardChannel port_forward_channel = 33;\n  }\n}\n"
+HEADLESS_PROTO = [
+    ("libs/base/protos/message.proto", _LOGIN_TOP, _LOGIN_TOP + HEADLESS_LOGIN_FIELD,
+     "LoginRequest marks a headless session (1.9.0)"),
+    ("libs/base/protos/message.proto", _MESSAGE_END,
+     "    PortForwardChannel port_forward_channel = 33;\n" + HEADLESS_UNION + "  }\n}\n" + HEADLESS_MESSAGES,
+     "headless run-command messages (1.9.0)"),
+]
+_ARGS_DONE = ("        i += 1;\n"
+              "    }\n"
+              "    #[cfg(any(target_os = \"linux\", target_os = \"windows\"))]\n"
+              "    if args.is_empty() {\n")
+HEADLESS_MAIN = ("    // boring-remote (1.9.0, ADR 0006): --headless <verb> runs one verb and exits, no UI.\n"
+                 "    #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+                 "    if args.first().map(String::as_str) == Some(\"--headless\") {\n"
+                 "        std::process::exit(crate::headless::cli::main(&args[1..]));\n"
+                 "    }\n")
+_LINK_IDS = "    pub boring_link_ids: Vec<(std::net::SocketAddr, String)>,\n"
+HEADLESS_LC_FIELD = ("    /// boring-remote (1.9.0, ADR 0006): this login is a headless session (src/headless/cli.rs).\n"
+                     "    pub boring_headless: bool,\n")
+_LOGIN_BUILT = ("        let mut msg_out = Message::new();\n"
+                "        msg_out.set_login_request(lr);\n")
+HEADLESS_LR = "        lr.boring_headless = self.boring_headless; // boring-remote (1.9.0, ADR 0006)\n"
+# After ticket 06's wait-on-Allow check and the scope check (their patches own the lines above).
+_LOGIN_HANDLE = ("            self.awaiting_2fa = false;\n"
+                 "            self.handle_login_request_without_validation(&lr).await;\n")
+HEADLESS_REFUSE = (
+    "            // boring-remote (1.9.0, ADR 0006): a headless login with Headless access off (or one\n"
+    "            // this Target can't serve) is refused before its password is checked.\n"
+    "            #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+    "            if let Some(why) = crate::headless::target::refusal(&lr) {\n"
+    "                self.send_login_error(why).await;\n"
+    "                sleep(1.).await;\n"
+    "                return false;\n"
+    "            }\n")
+_SCOPE_CHECK = ("            if let Some(message) = self.authorized_scope_violation(&msg) {\n"
+                "                return self.handle_authorized_scope_violation(message).await;\n"
+                "            }\n")
+HEADLESS_ON_MESSAGE = (
+    "            // boring-remote (1.9.0, ADR 0006): a headless session's run-command messages.\n"
+    "            #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+    "            if self.lr.boring_headless {\n"
+    "                if let Some(message::Union::BoringHeadlessRun(run)) = &msg.union {\n"
+    "                    let mut inner = self.inner.clone();\n"
+    "                    crate::headless::target::run(run.clone(), move |m| inner.send(Arc::new(m)));\n"
+    "                    return true;\n"
+    "                }\n"
+    "            }\n")
+_ADDITIONS_DONE = ("        #[cfg(any(target_os = \"linux\", target_os = \"windows\", target_os = \"macos\"))]\n"
+                   "        if !platform_additions.is_empty() {\n")
+HEADLESS_PEER_FLAG = (
+    "        // boring-remote (1.9.0, ADR 0006): tells a headless Controller this Target serves it.\n"
+    "        #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+    "        if self.lr.boring_headless {\n"
+    "            platform_additions.insert(crate::headless::PEER_FLAG.into(), json!(true));\n"
+    "        }\n")
+_CONNECT_PLAN_MOD = "mod connect_plan; // boring-remote: a Machine ID's Direct Link first, Hosted after (ticket 08)\n"
+HEADLESS_MOD = ("#[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+                "mod headless; // boring-remote: Headless access (1.9.0, ADR 0006)\n")
+PATCHES += HEADLESS_PROTO + [
+    ("src/lib.rs", _CONNECT_PLAN_MOD, _CONNECT_PLAN_MOD + HEADLESS_MOD, "headless access module (1.9.0)"),
+    ("src/core_main.rs", _ARGS_DONE, _ARGS_DONE.replace("    #[cfg", HEADLESS_MAIN + "    #[cfg", 1),
+     "--headless <verb> runs before anything else starts (1.9.0)"),
+    ("src/client.rs", _LINK_IDS, _LINK_IDS + HEADLESS_LC_FIELD, "the login config knows a headless session (1.9.0)"),
+    ("src/client.rs", _LOGIN_BUILT, HEADLESS_LR + _LOGIN_BUILT, "a headless login says so (1.9.0)"),
+    ("src/server/connection.rs", _LOGIN_HANDLE, HEADLESS_REFUSE + _LOGIN_HANDLE,
+     "a headless login is refused while Headless access is off (1.9.0)"),
+    ("src/server/connection.rs", _SCOPE_CHECK, HEADLESS_ON_MESSAGE + _SCOPE_CHECK,
+     "a headless session runs commands (1.9.0)"),
+    ("src/server/connection.rs", _ADDITIONS_DONE, HEADLESS_PEER_FLAG + _ADDITIONS_DONE,
+     "a headless session's PeerInfo says the Target serves it (1.9.0)"),
+]
+
 COPIES = [
     ("msi/WixUIBannerBmp.bmp", f"{MSI}/Resources/WixUIBannerBmp.bmp", "MSI banner art, 493x58"),
     ("msi/WixUIDialogBmp.bmp", f"{MSI}/Resources/WixUIDialogBmp.bmp", "MSI dialog art, 493x312"),
@@ -4806,6 +4925,11 @@ def _patch(text, old, new):
 # Anchors that must be in their file exactly once (review L5): a second copy would put a trust
 # hook in twice, or somewhere the checks don't look. A count over one is a moved target.
 ONCE = {
+    "--headless <verb> runs before anything else starts (1.9.0)",
+    "a headless login says so (1.9.0)",
+    "a headless login is refused while Headless access is off (1.9.0)",
+    "a headless session runs commands (1.9.0)",
+    "a headless session's PeerInfo says the Target serves it (1.9.0)",
     "macOS and Windows tray Quit never uninstalls the service (1.8.2, 1.8.3)",
     "macOS Remote access off never uninstalls the service (1.8.2)",
     "Windows Remote access off never uninstalls the service (1.8.3)",
