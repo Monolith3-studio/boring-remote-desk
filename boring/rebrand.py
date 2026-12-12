@@ -2903,7 +2903,13 @@ T17_ACCESS_CHECKS = (
     "Future<bool> boringJobRunning(String job) => Process.run('launchctl', ['print', job])\n"
     "    .then((r) => r.exitCode == 0 && agentRunning('${r.stdout}'))\n"
     "    .catchError((_) => false);\n"
+    "// 1.8.3 (Windows): the BoringRemote service is running (sc query).\n"
+    "Future<bool> boringWindowsServiceRunning() => Process.run('sc', ['query', 'BoringRemote'])\n"
+    "    .then((r) => '${r.stdout}'.contains('RUNNING'))\n"
+    "    .catchError((_) => false);\n"
     "Future<bool> boringServiceDown() async {\n"
+    "  // 1.8.3 (ticket 24): on Windows, Remote access left off or the service gone or stopped.\n"
+    "  if (isWindows) return mainGetBoolOptionSync(kOptionStopService) || !await boringWindowsServiceRunning();\n"
     "  if (!isMacOS) return false;\n"
     "  // 1.8.2: stop-service left on (an older Quit or Stop) keeps it off the servers: said here too.\n"
     "  if (mainGetBoolOptionSync(kOptionStopService)) return true;\n"
@@ -2917,6 +2923,8 @@ T17_ACCESS_CHECKS = (
     "  // 1.8.2: Start it means Remote access on (the running service hears it now; the repair also takes\n"
     "  // it out of the user's and root's config files, in case none is running).\n"
     "  await mainSetBoolOption(kOptionStopService, false);\n"
+    "  // 1.8.3 (Windows): turning it on is the repair: set_option reinstalls a missing or stopped service.\n"
+    "  if (isWindows) return !await boringServiceDown();\n"
     "  final ok = await bind.mainBoringRepairService();\n"
     "  boringServeWatch.forget();\n"
     "  return ok && !await boringServiceDown();\n"
@@ -2955,9 +2963,6 @@ T17_ACCESS_CHECKS = (
     "      read: () async => bind.mainIsInstalledDaemon(prompt: false) && !stopped(),\n"
     "      fix: turnOn);\n"
     "  if (isWindows) {\n"
-    "    Future<bool> running() => Process.run('sc', ['query', 'BoringRemote'])\n"
-    "        .then((r) => '${r.stdout}'.contains('RUNNING'))\n"
-    "        .catchError((_) => false);\n"
     "    return [\n"
     "      AccessCheck(\n"
     "          label: AccessWords.reach,\n"
@@ -2968,7 +2973,7 @@ T17_ACCESS_CHECKS = (
     "          fix: () => Process.run('powershell', windowsRuleAddArgs(Platform.resolvedExecutable))\n"
     "              .then<void>((_) {}).catchError((e) => debugPrint('Access: $e'))),\n"
     "      on,\n"
-    "      AccessCheck(label: AccessWords.running, why: AccessWords.runningWhy, read: running, fix: turnOn),\n"
+    "      AccessCheck(label: AccessWords.running, why: AccessWords.runningWhy, read: boringWindowsServiceRunning, fix: turnOn),\n"
     "      AccessCheck(label: AccessWords.listening, why: AccessWords.listeningWhy, read: listening, fix: turnOn),\n"
     "    ];\n"
     "  }\n"
@@ -4630,9 +4635,10 @@ PATCHES += [
 # either: the service reads the option and stops letting computers in, plists and jobs untouched.
 _TRAY_LABEL = '        Some(MenuItem::new(translate("Stop service".to_owned()), true, None))\n'
 TRAY_LABEL = (
-    "        // boring-remote (1.8.2): on macOS this is Quit, the menu bar icon only.\n"
+    "        // boring-remote (1.8.2): on macOS this is Quit, the menu bar icon only. 1.8.3: on Windows too,\n"
+    "        // the tray icon only (ticket 24).\n"
     "        Some(MenuItem::new(\n"
-    "            translate(if cfg!(target_os = \"macos\") { \"Quit\" } else { \"Stop service\" }.to_owned()),\n"
+    "            translate(if cfg!(any(target_os = \"macos\", target_os = \"windows\")) { \"Quit\" } else { \"Stop service\" }.to_owned()),\n"
     "            true,\n"
     "            None,\n"
     "        ))\n")
@@ -4642,12 +4648,13 @@ _TRAY_QUIT = ("                    if !crate::platform::uninstall_service(false,
 TRAY_QUIT = (
     "                    // boring-remote (1.8.2): on macOS Quit closes the menu bar icon only. The\n"
     "                    // background service keeps running and this Mac stays reachable; nothing here\n"
-    "                    // touches its launchd plists (uninstall.scpt deletes them).\n"
-    "                    #[cfg(target_os = \"macos\")]\n"
+    "                    // touches its launchd plists (uninstall.scpt deletes them). 1.8.3: on Windows\n"
+    "                    // too: Quit closes the tray icon only and never runs sc stop + sc delete (ticket 24).\n"
+    "                    #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
     "                    {\n"
     "                        *control_flow = ControlFlow::Exit;\n"
     "                    }\n"
-    "                    #[cfg(not(target_os = \"macos\"))]\n"
+    "                    #[cfg(not(any(target_os = \"macos\", target_os = \"windows\")))]\n"
     "                    if !crate::platform::uninstall_service(false, false) {\n"
     "                        *control_flow = ControlFlow::Exit;\n"
     "                    }\n")
@@ -4662,10 +4669,41 @@ STOP_MAC = (
     "        // boring-remote (1.8.2): on macOS Remote access off is the option alone. The service reads\n"
     "        // it and stops letting computers in; its launchd plists and jobs stay, so on again needs\n"
     "        // no admin prompt and nothing can leave a Mac uninstalled.\n")
+# --- 1.8.3: Windows keeps its service too (ticket 24) ---------------------------------------------
+# On Windows uninstall_service is sc stop + sc delete + exit, so the tray's Stop service and Remote
+# access off both deleted the BoringRemote service. TRAY_LABEL/TRAY_QUIT above now cover Windows. Off
+# is the option alone (registration and Direct Link stop on stop-service; the SYSTEM service hears it
+# over IPC). On again reinstalls the service only when it's installed but not running (gone or
+# stopped), with one UAC prompt; Linux keeps upstream's block.
+_STOP_WIN = ("        #[cfg(any(target_os = \"windows\", target_os = \"linux\"))]\n"
+             "        {\n"
+             "            if crate::platform::is_installed() {\n"
+             "                if value == \"Y\" {\n"
+             "                    if crate::platform::uninstall_service(true, false) {\n")
+STOP_WIN = (
+    "        // boring-remote (1.8.3): on Windows Remote access off is the option alone, never sc delete.\n"
+    "        // On again puts the service back when it's gone or stopped (one UAC prompt), then the option.\n"
+    "        #[cfg(target_os = \"windows\")]\n"
+    "        {\n"
+    "            if value != \"Y\"\n"
+    "                && crate::platform::is_installed()\n"
+    "                && !crate::platform::is_self_service_running()\n"
+    "            {\n"
+    "                if crate::platform::install_service() {\n"
+    "                    return;\n"
+    "                }\n"
+    "            }\n"
+    "        }\n"
+    "        #[cfg(target_os = \"linux\")]\n"
+    "        {\n"
+    "            if crate::platform::is_installed() {\n"
+    "                if value == \"Y\" {\n"
+    "                    if crate::platform::uninstall_service(true, false) {\n")
 PATCHES += [
-    ("src/tray.rs", _TRAY_LABEL, TRAY_LABEL, "macOS tray item is Quit (1.8.2)"),
-    ("src/tray.rs", _TRAY_QUIT, TRAY_QUIT, "macOS tray Quit never uninstalls the service (1.8.2)"),
+    ("src/tray.rs", _TRAY_LABEL, TRAY_LABEL, "macOS and Windows tray item is Quit (1.8.2, 1.8.3)"),
+    ("src/tray.rs", _TRAY_QUIT, TRAY_QUIT, "macOS and Windows tray Quit never uninstalls the service (1.8.2, 1.8.3)"),
     ("src/ui_interface.rs", _STOP_MAC, STOP_MAC, "macOS Remote access off never uninstalls the service (1.8.2)"),
+    ("src/ui_interface.rs", _STOP_WIN, STOP_WIN, "Windows Remote access off never uninstalls the service (1.8.3)"),
 ]
 
 COPIES = [
@@ -4768,8 +4806,9 @@ def _patch(text, old, new):
 # Anchors that must be in their file exactly once (review L5): a second copy would put a trust
 # hook in twice, or somewhere the checks don't look. A count over one is a moved target.
 ONCE = {
-    "macOS tray Quit never uninstalls the service (1.8.2)",
+    "macOS and Windows tray Quit never uninstalls the service (1.8.2, 1.8.3)",
     "macOS Remote access off never uninstalls the service (1.8.2)",
+    "Windows Remote access off never uninstalls the service (1.8.3)",
     "password logins stop after 5 wrong in 15 minutes (1.8.1)",
     "a wrong password counts toward the lockout (1.8.1)",
     "the daemon refuses a weak typed password (1.8.1)",

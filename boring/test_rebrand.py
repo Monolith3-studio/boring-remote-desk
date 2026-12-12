@@ -2316,6 +2316,44 @@ class RebrandSeam(unittest.TestCase):
         self.edit(rebrand.HOME, "  if (!await boringJobRunning('system/$kHostdLabel')) return true;\n", "")
         self.assert_check_fails(self.REPAIR_182)
 
+    # --- 1.8.3: Windows keeps its service; Start it on Windows (ticket 24) ----------------------------
+    WIN_KEEPS = ("on Windows the tray's Quit closes the tray icon only and Remote access off is the option alone: "
+                 "neither can delete the BoringRemote service, and on again reinstalls one that's gone (1.8.3)")
+    WIN_START = ("Windows Home says when Remote access is off or the BoringRemote service isn't running, and "
+                 "Start it turns Remote access on (1.8.3)")
+
+    def test_v183_facts_pass_after_rebrand(self):
+        self.rebrand()
+        r = run(CHECK, self.root)
+        for fact in (self.WIN_KEEPS, self.WIN_START, self.NO_UNINSTALL, self.REPAIR_182):
+            self.assertIn(f"PASS {fact}", r.stdout)
+
+    def test_v183_windows_fact_fails_on_clean_upstream_tree(self):
+        self.assertIn(f"FAIL {self.WIN_KEEPS}", run(CHECK, self.root).stdout)
+
+    def test_tray_quit_uninstalling_on_windows_fails_check(self):
+        self.rebrand()
+        self.edit("src/tray.rs", '#[cfg(not(any(target_os = "macos", target_os = "windows")))]',
+                  '#[cfg(not(target_os = "macos"))]')
+        self.edit("src/tray.rs", '#[cfg(any(target_os = "macos", target_os = "windows"))]', '#[cfg(target_os = "macos")]')
+        self.assert_check_fails(self.WIN_KEEPS)
+
+    def test_remote_access_off_uninstalling_on_windows_fails_check(self):
+        self.rebrand()
+        self.edit("src/ui_interface.rs", rebrand.STOP_WIN, rebrand._STOP_WIN)
+        self.assert_check_fails(self.WIN_KEEPS)
+
+    def test_start_it_hidden_on_windows_fails_check(self):
+        self.rebrand()
+        self.edit(rebrand.HOME, "  if (isWindows) return mainGetBoolOptionSync(kOptionStopService) || "
+                  "!await boringWindowsServiceRunning();\n", "")
+        self.assert_check_fails(self.WIN_START)
+
+    def test_start_it_on_windows_running_the_mac_repair_fails_check(self):
+        self.rebrand()
+        self.edit(rebrand.HOME, "  if (isWindows) return !await boringServiceDown();\n", "")
+        self.assert_check_fails(self.WIN_START)
+
     KEPT = ("the 1.8.0 Update keeps 1.7.x's config: same config dir and License key option, the update script "
             "never touches it, and nothing we add clears saved machines or settings (ticket 09)")
 

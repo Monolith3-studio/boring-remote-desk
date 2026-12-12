@@ -2866,15 +2866,20 @@ def v181_checks(c):
            "Hosted servers have this computer (1.8.1)", not why, "; ".join(why))
 
 
+# 1.8.3: the tray's one uninstall_service call runs neither on macOS (1.8.2) nor on Windows.
+TRAY_UNINSTALL_GUARD = '#[cfg(not(any(target_os = "macos", target_os = "windows")))]'
+
+
 def v182_checks(c):
     """1.8.2: nothing a person clicks on a Mac takes it off the network (the tray's Quit and Remote
     access off leave the launchd plists alone), and the repair starts jobs macOS holds disabled."""
     tray = c.read("src/tray.rs")
     ui = c.read("src/ui_interface.rs")
     stop = ui[ui.find('if &key == "stop-service" {'):]
-    stop_mac = stop[:stop.find('#[cfg(any(target_os = "windows", target_os = "linux"))]')]
+    # 1.8.3: the next cfg after the macOS comment (Windows', or upstream's Windows-and-Linux block).
+    stop_mac = stop[:stop.find("#[cfg(", 1)]
     calls = [m.start() for m in re.finditer(r"crate::platform::uninstall_service\(", tray)]
-    guarded = all('#[cfg(not(target_os = "macos"))]' in tray[max(0, at - 120):at] for at in calls)
+    guarded = all(TRAY_UNINSTALL_GUARD in tray[max(0, at - 120):at] for at in calls)
     c.fact("on macOS the tray's Quit closes the menu bar icon only and Remote access off is the option alone: "
            "neither can delete the launchd plists (1.8.2)",
            rebrand.TRAY_QUIT in tray and rebrand.TRAY_LABEL in tray and calls and guarded
@@ -2919,6 +2924,41 @@ def v182_checks(c):
            "ones to go, start them, say launchd's reason when one stays down, and give root the user's config "
            "when it has none; Remote access left off counts as down, and Start it turns it on (1.8.2)",
            not why, "; ".join(why))
+
+
+def v183_checks(c):
+    """1.8.3 (ticket 24): nothing a person clicks on Windows deletes the BoringRemote service (the tray's
+    Quit and Remote access off), on again puts back one that's gone, and Home's Start it works there."""
+    tray = c.read("src/tray.rs")
+    ui = c.read("src/ui_interface.rs")
+    stop = ui[ui.find('if &key == "stop-service" {'):]
+    stop = stop[:stop.find('} else if &key == "audio-input" {')]
+    win = stop[stop.find('#[cfg(target_os = "windows")]'):]
+    win = win[:win.find("#[cfg(", 1)]
+    calls = [m.start() for m in re.finditer(r"crate::platform::uninstall_service\(", tray)]
+    c.fact("on Windows the tray's Quit closes the tray icon only and Remote access off is the option alone: "
+           "neither can delete the BoringRemote service, and on again reinstalls one that's gone (1.8.3)",
+           rebrand.TRAY_QUIT in tray and rebrand.TRAY_LABEL in tray and calls
+           and all(TRAY_UNINSTALL_GUARD in tray[max(0, at - 120):at] for at in calls)
+           and rebrand.STOP_WIN in stop and '#[cfg(target_os = "windows")]' in stop and "uninstall_service" not in win
+           and "crate::platform::install_service()" in win and "!crate::platform::is_self_service_running()" in win
+           and '#[cfg(any(target_os = "windows", target_os = "linux"))]' not in stop,
+           f"tray uninstall calls {len(calls)}, Windows stop-service "
+           f"{'uninstalls' if 'uninstall_service' in win else 'keeps the service' if win else 'not patched'}")
+
+    home = c.read(rebrand.HOME)
+    down = fn_body(home, "Future<bool> boringServiceDown() async {") or ""
+    start = fn_body(home, "Future<bool> boringStartService() async {") or ""
+    why = []
+    win_down = "if (isWindows) return mainGetBoolOptionSync(kOptionStopService) || !await boringWindowsServiceRunning();"
+    if not 0 <= down.find(win_down) < down.find("if (!isMacOS) return false;") \
+            or "Process.run('sc', ['query', 'BoringRemote'])" not in home:
+        why.append("Home doesn't say on Windows when Remote access is off or the service isn't running")
+    if not 0 <= start.find("await mainSetBoolOption(kOptionStopService, false);") \
+            < start.find("if (isWindows) return !await boringServiceDown();") < start.find("bind.mainBoringRepairService()"):
+        why.append("Start it on Windows doesn't turn Remote access on, or runs the Mac repair")
+    c.fact("Windows Home says when Remote access is off or the BoringRemote service isn't running, and "
+           "Start it turns Remote access on (1.8.3)", not why, "; ".join(why))
 
 
 def our_code(c):
@@ -3033,6 +3073,7 @@ def run_checks(root):
     first_launch_checks(c)
     v181_checks(c)
     v182_checks(c)
+    v183_checks(c)
     config_kept_checks(c, cfg)
 
     # sync, NAT test, updater
