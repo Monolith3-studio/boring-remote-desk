@@ -125,7 +125,7 @@ async fn stopped() {
         if let Ok(mut term) = signal(SignalKind::terminate()) {
             tokio::select! {
                 _ = term.recv() => {}
-                _ = tokio::signal::ctrl_c() => {}
+                _ = ctrl_c() => {}
             }
             return;
         }
@@ -135,9 +135,39 @@ async fn stopped() {
     if let Ok(mut brk) = tokio::signal::windows::ctrl_break() {
         tokio::select! {
             _ = brk.recv() => {}
-            _ = tokio::signal::ctrl_c() => {}
+            _ = ctrl_c() => {}
+            _ = parent_gone() => {}
         }
         return;
     }
-    tokio::signal::ctrl_c().await.ok();
+    ctrl_c().await
+}
+
+/// Ctrl-C. One that can't be watched never comes: the tunnel says so and runs until it is ended
+/// another way, instead of ending as soon as it starts.
+async fn ctrl_c() {
+    if let Err(err) = tokio::signal::ctrl_c().await {
+        eprintln!("boring-remote: Ctrl-C won't stop this tunnel ({err}); end its process instead");
+        std::future::pending::<()>().await;
+    }
+}
+
+/// Windows: the release exe is a GUI program, so a console's Ctrl-C or Ctrl-Break never reaches it
+/// through boring-remote.cmd. The tunnel ends when what started it (that cmd.exe, a script) is gone.
+#[cfg(windows)]
+async fn parent_gone() {
+    use hbb_common::sysinfo::{Pid, System};
+    let mut sys = System::new();
+    sys.refresh_processes();
+    let parent = sys.process(Pid::from_u32(std::process::id())).and_then(|me| me.parent());
+    // Its start time tells it from a later process that got the same id.
+    let Some((parent, born)) = parent.and_then(|p| Some((p, sys.process(p)?.start_time()))) else {
+        return std::future::pending().await;
+    };
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        if !sys.refresh_process(parent) || sys.process(parent).map(|p| p.start_time()) != Some(born) {
+            return;
+        }
+    }
 }

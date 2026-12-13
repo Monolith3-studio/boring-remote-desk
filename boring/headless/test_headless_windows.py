@@ -741,6 +741,31 @@ class WindowsWrapper(WindowsCase):
         r = self.by_name(f'boring-remote exec --json {self.target.id} -- cmd /d /c "exit 3"')
         self.assertEqual((r.returncode, json.loads(r.raw_stdout)["exit_code"]), (3, 3), r.stderr)
 
+    def test_a_tunnel_by_name_ends_when_its_cmd_is_gone(self):
+        """The release exe is a GUI program: a console's Ctrl-C never reaches it through the wrapper.
+        It ends when what started it is gone, so ending the wrapper's cmd (what a script or the MCP
+        holds) ends the tunnel."""
+        web, lport = WebServer(), free_port()
+        self.addCleanup(web.stop)
+        env = {**self.ctl.env(), "PATH": f"{self.dir};{os.environ['SystemRoot']}\\System32"}
+        proc = subprocess.Popen(f'cmd /d /s /c "boring-remote tunnel {self.target.id} {web.port} {lport}"', env=env,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                cwd=self.ctl.home)
+        tree_kill = ["taskkill", "/F", "/T", "/PID", str(proc.pid)]
+        self.addCleanup(proc.communicate)
+        self.addCleanup(lambda: subprocess.run(tree_kill, capture_output=True))
+        self.assertEqual(first_line(proc).strip(), str(lport))
+        self.assertEqual(fetch(lport), WebServer.BODY)
+        subprocess.run(["taskkill", "/F", "/PID", str(proc.pid)], capture_output=True)  # cmd only, not its tree
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            try:
+                socket.create_connection(("127.0.0.1", lport), timeout=1).close()
+                time.sleep(0.5)
+            except OSError:
+                return
+        self.fail("the tunnel outlived the cmd that started it")
+
     @unittest.expectedFailure
     def test_a_tunnel_by_name_stops_on_ctrl_break(self):
         """Known gap on a Windows Controller (not the Target): the release exe is a GUI program, so a
