@@ -1,17 +1,24 @@
 //! The Target side of a headless session: refuse the login while the switch is off, and run each
-//! command with plain pipes (no PTY) as the user this server runs as, streaming its output back.
+//! command with plain pipes (no PTY) as the logged-in user, streaming its output back. A Mac's
+//! server already is that user; a Windows one acts as the console user (as_user.rs).
 
 use std::{
     collections::HashMap,
     io::{Read, Write},
-    process::{Command, Stdio},
     sync::{mpsc, Arc, Mutex},
     time::Duration,
 };
+#[cfg(not(windows))]
+use std::process::{Command, Stdio};
 
 use base::message_proto::*;
 
+#[cfg(windows)]
+pub mod as_user;
 pub mod tunnel;
+
+#[cfg(windows)]
+use as_user::{console_user as logged_in_user, User};
 
 /// Why this login can't be a headless session here, or None to carry on with the usual login.
 pub fn refusal(lr: &LoginRequest) -> Option<&'static str> {
@@ -32,8 +39,7 @@ pub fn start(session: i32, run: HeadlessRun, send: impl FnMut(Message) + Send + 
         rx
     });
     std::thread::spawn(move || {
-        let logged_in = !crate::platform::is_prelogin();
-        let exit = execute_as_user(logged_in, &run.argv, timeout(&run), stdin, &send);
+        let exit = execute_as_user(logged_in_user(), &run.argv, timeout(&run), stdin, &send);
         STDINS.lock().unwrap().remove(&session);
         let mut msg = Message::new();
         msg.set_boring_headless_exit(exit);
@@ -73,25 +79,37 @@ fn timeout(run: &HeadlessRun) -> Duration {
 /// The spec's 10 minutes, for a Controller that sends none.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// Runs as the logged-in user: a Mac's `--server` already is that user (Windows: ticket 08). With
-/// nobody logged in there is no one to run as, so the run is refused before anything starts.
+/// The user this Mac's `--server` runs as: the logged-in one.
+#[cfg(not(windows))]
+struct User;
+
+/// The logged-in user to run as, or None with nobody logged in.
+#[cfg(not(windows))]
+fn logged_in_user() -> Option<User> {
+    (!crate::platform::is_prelogin()).then_some(User)
+}
+
+/// Runs as the logged-in user. With nobody logged in there is no one to run as, so the run is
+/// refused before anything starts.
 fn execute_as_user(
-    logged_in: bool,
+    user: Option<User>,
     argv: &[String],
     limit: Duration,
     stdin: Option<mpsc::Receiver<HeadlessInput>>,
     send: &Sink,
 ) -> HeadlessExit {
-    if !logged_in {
+    let Some(user) = user else {
         return HeadlessExit {
             refused: super::NO_USER_ERROR.to_owned(),
             ..Default::default()
         };
-    }
-    execute(argv, limit, stdin, send)
+    };
+    execute(&user, argv, limit, stdin, send)
 }
 
+#[cfg_attr(not(windows), allow(unused_variables))]
 fn execute(
+    user: &User,
     argv: &[String],
     limit: Duration,
     stdin: Option<mpsc::Receiver<HeadlessInput>>,
@@ -103,17 +121,22 @@ fn execute(
             ..Default::default()
         };
     };
-    let mut command = Command::new(program);
-    // Its own process group, so a timeout kills everything it started, not just the first process.
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let mut child = match command
-        .args(args)
-        .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-    {
+    #[cfg(not(windows))]
+    let spawned = {
+        let mut command = Command::new(program);
+        // Its own process group, so a timeout kills everything it started, not just the first process.
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        command
+            .args(args)
+            .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+    };
+    #[cfg(windows)]
+    let spawned = as_user::spawn(user, program, args, stdin.is_some());
+    let mut child = match spawned {
         Ok(child) => child,
         Err(err) => {
             output(send, true, format!("{program}: {err}\n").into_bytes());
@@ -134,11 +157,17 @@ fn execute(
     // The deadline covers the pumps too: a background child can hold stdout open after the
     // command itself has exited.
     let (done, finished) = mpsc::channel::<()>();
-    let pid = child.id();
+    #[cfg(not(windows))]
+    let kill = {
+        let pid = child.id();
+        move || kill_tree(pid)
+    };
+    #[cfg(windows)]
+    let kill = child.killer();
     let watchdog = std::thread::spawn(move || {
         let timed_out = finished.recv_timeout(limit) == Err(mpsc::RecvTimeoutError::Timeout);
         if timed_out {
-            kill_tree(pid);
+            kill();
         }
         timed_out
     });
@@ -167,7 +196,7 @@ fn execute(
 
 /// Writes the Controller's stdin into the command until eof, then closes it. A command that
 /// stops reading only stops this thread.
-fn feed(from: mpsc::Receiver<HeadlessInput>, mut to: std::process::ChildStdin) {
+fn feed(from: mpsc::Receiver<HeadlessInput>, mut to: impl Write + Send + 'static) {
     std::thread::spawn(move || {
         for input in from {
             if to.write_all(&input.data).is_err() || input.eof {
@@ -199,22 +228,13 @@ fn output(send: &Sink, stderr: bool, data: Vec<u8>) {
     (send.lock().unwrap())(msg);
 }
 
-/// Kills the command and everything it started (its process group on a Mac).
+/// Kills the command and everything it started: its process group on a Mac (Windows: its Job,
+/// as_user.rs).
+#[cfg(not(windows))]
 fn kill_tree(pid: u32) {
-    #[cfg(unix)]
     unsafe {
         // Negative: the whole group, which the command leads (`process_group(0)` above).
         hbb_common::libc::kill(-(pid as i32), hbb_common::libc::SIGKILL);
-    }
-    #[cfg(windows)]
-    {
-        // Ticket 08 owns the Windows run; /T takes the child processes as well.
-        Command::new("taskkill")
-            .args(["/T", "/F", "/PID", &pid.to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .ok();
     }
 }
 
@@ -239,14 +259,27 @@ mod tests {
     }
 
     fn touch(path: &std::path::Path) -> Vec<String> {
+        #[cfg(windows)]
+        return vec!["cmd".to_owned(), "/d".to_owned(), "/c".to_owned(), format!("type nul > {}", path.display())];
+        #[cfg(not(windows))]
         vec!["touch".to_owned(), path.display().to_string()]
+    }
+
+    #[cfg(windows)]
+    fn this_user() -> User {
+        User::Myself
+    }
+
+    #[cfg(not(windows))]
+    fn this_user() -> User {
+        User
     }
 
     #[test]
     fn nobody_logged_in_is_refused_with_a_planned_reboot_and_never_runs() {
         let dir = tempfile_dir();
         let marker = dir.join("ran");
-        let exit = execute_as_user(false, &touch(&marker), DEFAULT_TIMEOUT, None, &no_output());
+        let exit = execute_as_user(None, &touch(&marker), DEFAULT_TIMEOUT, None, &no_output());
         assert!(exit.refused.contains("planned reboot"), "{}", exit.refused);
         assert!(!marker.exists(), "the command ran with nobody logged in");
         std::fs::remove_dir_all(dir).ok();
@@ -256,7 +289,7 @@ mod tests {
     fn a_logged_in_user_runs_the_command() {
         let dir = tempfile_dir();
         let marker = dir.join("ran");
-        let exit = execute_as_user(true, &touch(&marker), DEFAULT_TIMEOUT, None, &no_output());
+        let exit = execute_as_user(Some(this_user()), &touch(&marker), DEFAULT_TIMEOUT, None, &no_output());
         assert_eq!((exit.refused.as_str(), exit.code), ("", 0));
         assert!(marker.exists());
         std::fs::remove_dir_all(dir).ok();

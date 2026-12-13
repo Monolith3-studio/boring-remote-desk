@@ -39,14 +39,13 @@ pub fn log_move(controller: &str, verb: &str, path: &str, bytes: u64, result: &s
     super::record::write(controller, verb, path, &format!("{result}, {bytes} bytes"));
 }
 
-/// `~` or `~/...` is this user's home: the Target's logged-in user, the one its server runs as.
-pub fn resolve(path: &str) -> PathBuf {
-    let home = || hbb_common::config::Config::get_home();
+/// `~` or `~/...` is `home`: the Target's logged-in user's.
+pub fn resolve(path: &str, home: &Path) -> PathBuf {
     if path == "~" {
-        return home();
+        return home.to_path_buf();
     }
     match path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
-        Some(rest) => home().join(rest),
+        Some(rest) => home.join(rest),
         None => PathBuf::from(path),
     }
 }
@@ -344,8 +343,9 @@ impl Mover {
                 rx,
                 send: Box::new(send),
                 controller,
+                home: PathBuf::new(),
             };
-            std::thread::spawn(move || worker.run());
+            std::thread::spawn(move || worker.start());
             tx
         });
         tx.send(msg).ok();
@@ -356,9 +356,55 @@ struct Worker {
     rx: mpsc::Receiver<Message>,
     send: Box<dyn FnMut(Message) + Send>,
     controller: String,
+    /// The logged-in user's home folder, `~`.
+    home: PathBuf,
 }
 
 impl Worker {
+    /// Moves files as the logged-in user: a Mac's server already is that user. A Windows one acts
+    /// as the console user on this thread (target/as_user.rs), never as SYSTEM: with nobody logged
+    /// in every move is refused.
+    fn start(mut self) {
+        #[cfg(windows)]
+        let _acting = match super::target::as_user::console_user()
+            .ok_or_else(|| super::NO_USER_ERROR.to_owned())
+            .and_then(|user| super::target::as_user::act_as(&user).map_err(|e| e.to_string()))
+        {
+            Ok(acting) => {
+                self.home = acting.home.clone();
+                acting
+            }
+            Err(why) => return self.refuse(&why),
+        };
+        #[cfg(not(windows))]
+        {
+            self.home = hbb_common::config::Config::get_home();
+        }
+        self.run();
+    }
+
+    /// Answers every move with `why`, as a failed one.
+    #[cfg(windows)]
+    fn refuse(mut self, why: &str) {
+        while let Ok(msg) = self.rx.recv() {
+            let Some(message::Union::FileAction(fa)) = msg.union else {
+                continue;
+            };
+            match fa.union {
+                Some(file_action::Union::ReadDir(_)) => (self.send)(fs::new_error(STAT, why, -1)),
+                Some(file_action::Union::Send(s)) => {
+                    let path = PathBuf::from(&s.path);
+                    self.finish("get", s.id, &path, 0, Err(why.to_owned()));
+                }
+                Some(file_action::Union::Receive(r)) => {
+                    let path = PathBuf::from(&r.path);
+                    self.finish("put", r.id, &path, 0, Err(why.to_owned()));
+                }
+                _ => {}
+            }
+        }
+    }
+
     fn run(mut self) {
         while let Ok(msg) = self.rx.recv() {
             let Some(message::Union::FileAction(fa)) = msg.union else {
@@ -366,7 +412,7 @@ impl Worker {
             };
             match fa.union {
                 Some(file_action::Union::ReadDir(rd)) => {
-                    let path = resolve(&rd.path);
+                    let path = resolve(&rd.path, &self.home);
                     (self.send)(match stat(&path) {
                         Ok(entries) => fs::new_dir(STAT, shown(&path), entries),
                         Err(err) => fs::new_error(STAT, explain(&shown(&path), &err, ON_MAC), -1),
@@ -380,7 +426,7 @@ impl Worker {
     }
 
     fn get(&mut self, id: i32, path: &str) {
-        let root = resolve(path);
+        let root = resolve(path, &self.home);
         let mut bytes = 0;
         let result = self.send_tree(id, &root, &mut bytes);
         self.finish("get", id, &root, bytes, result);
@@ -420,7 +466,7 @@ impl Worker {
     }
 
     fn put(&mut self, r: FileTransferReceiveRequest) {
-        let root = resolve(&r.path);
+        let root = resolve(&r.path, &self.home);
         let mut bytes = 0;
         let result = self.receive_tree(&r, &root, &mut bytes);
         self.finish("put", r.id, &root, bytes, result);
@@ -467,6 +513,13 @@ impl Worker {
                 format!("failed: {why}")
             }
         };
+        #[cfg(not(windows))]
         log_move(&self.controller, verb, &shown(root), bytes, &said);
+        // As the server itself: a Windows move's thread is the user, who can't write the log.
+        #[cfg(windows)]
+        {
+            let (controller, verb, path) = (self.controller.clone(), verb.to_owned(), shown(root));
+            super::target::as_user::as_server(move || log_move(&controller, &verb, &path, bytes, &said));
+        }
     }
 }

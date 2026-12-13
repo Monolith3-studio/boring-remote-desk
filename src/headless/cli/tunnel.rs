@@ -112,5 +112,14 @@ async fn stopped() {
             return;
         }
     }
+    // Windows has no SIGTERM: a script stops a console process it started with Ctrl-Break.
+    #[cfg(windows)]
+    if let Ok(mut brk) = tokio::signal::windows::ctrl_break() {
+        tokio::select! {
+            _ = brk.recv() => {}
+            _ = tokio::signal::ctrl_c() => {}
+        }
+        return;
+    }
     tokio::signal::ctrl_c().await.ok();
 }
