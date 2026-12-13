@@ -408,7 +408,10 @@ impl Worker {
                 Some(file_action::Union::ReadDir(rd)) => {
                     let path = on_target(&rd.path, &self.home);
                     let (answer, said) = match stat(&path) {
-                        Ok(entries) => (format!("ok, {} entries", entries.len()), fs::new_dir(STAT, shown(&path), entries)),
+                        Ok(entries) => {
+                            let answer = format!("ok, {} entries", entries.len());
+                            (answer, fs::new_dir(STAT, shown(&path), entries))
+                        }
                         Err(err) => {
                             let why = explain(&shown(&path), &err, ON_MAC);
                             (format!("failed: {why}"), fs::new_error(STAT, why, -1))

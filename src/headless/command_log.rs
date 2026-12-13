@@ -284,9 +284,8 @@ mod win {
         // TOKEN_USER (a SID pointer and attributes) and the SID it points into.
         let mut buf = [0usize; 64];
         let mut len = 0u32;
-        let got = unsafe {
-            GetTokenInformation(token, TOKEN_USER, buf.as_mut_ptr().cast(), std::mem::size_of_val(&buf) as u32, &mut len)
-        };
+        let size = std::mem::size_of_val(&buf) as u32;
+        let got = unsafe { GetTokenInformation(token, TOKEN_USER, buf.as_mut_ptr().cast(), size, &mut len) };
         let err = io::Error::last_os_error();
         unsafe { CloseHandle(token) };
         if got == 0 {
@@ -303,7 +302,12 @@ mod win {
             let wide: Vec<u16> = sddl.encode_utf16().chain(Some(0)).collect();
             let mut descriptor = null_mut();
             let made = unsafe {
-                ConvertStringSecurityDescriptorToSecurityDescriptorW(wide.as_ptr(), SDDL_REVISION_1, &mut descriptor, null_mut())
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    wide.as_ptr(),
+                    SDDL_REVISION_1,
+                    &mut descriptor,
+                    null_mut(),
+                )
             };
             if made == 0 {
                 return Err(io::Error::last_os_error());

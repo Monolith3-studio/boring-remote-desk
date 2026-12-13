@@ -356,7 +356,10 @@ fn execute(
             Ok(Stop::Finished) | Err(mpsc::RecvTimeoutError::Disconnected) => return Ended::Itself,
             Ok(Stop::SessionEnded) => Ended::SessionEnded,
             Ok(Stop::StdinUnread) => {
-                let why = format!("{}: stopped: the command wasn't reading its stdin (64 MiB waited on the Target)\n", super::COMMAND);
+                let why = format!(
+                    "{}: stopped: the command wasn't reading its stdin (64 MiB waited on the Target)\n",
+                    super::COMMAND
+                );
                 output(&says, true, why.into_bytes());
                 Ended::StdinUnread
             }
