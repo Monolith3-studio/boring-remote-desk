@@ -698,6 +698,58 @@ class GetPut(unittest.TestCase):
         self.assertIn("not-there.txt: no such file or folder", r.stderr)
         self.assertFalse((self.here / "x").exists())
 
+    def move_json(self, verb, *args):
+        """`<verb> --json <target> ...` (the MCP tool's order): exit code and the one result object."""
+        r = self.ctl.headless(verb, "--json", self.target.id, *args, timeout=120)
+        self.assertEqual(r.stderr, "", "--json prints nothing on stderr")
+        self.assertEqual(len(r.stdout.splitlines()), 1, r.stdout)
+        return r.returncode, json.loads(r.stdout)
+
+    def test_json_put_and_get_print_one_result_line_with_the_bytes_moved(self):
+        data = os.urandom(300_000)
+        local, remote = str(self.here / "j.bin"), "~/json.bin"
+        pathlib.Path(local).write_bytes(data)
+        self.assertEqual(self.move_json("put", local, remote),
+                         (0, {"ok": True, "bytes": 300_000, "local": local, "remote": remote, "error": None}))
+        back = str(self.here / "back.bin")
+        self.assertEqual(self.move_json("get", remote, back),
+                         (0, {"ok": True, "bytes": 300_000, "local": back, "remote": remote, "error": None}))
+        self.assertEqual(pathlib.Path(back).read_bytes(), data)
+
+    def test_json_bytes_of_a_folder_is_every_file_in_it(self):
+        lib = self.here / "JsonLib"
+        (lib / "sub").mkdir(parents=True)
+        (lib / "a").write_bytes(b"x" * 1000)
+        (lib / "sub/b").write_bytes(b"y" * 234)
+        code, put = self.move_json("put", str(lib), "~/JsonLib")
+        self.assertEqual((code, put["ok"], put["bytes"]), (0, True, 1234), put)
+        code, got = self.move_json("get", "~/JsonLib", str(self.here / "JsonBack"))
+        self.assertEqual((code, got["ok"], got["bytes"]), (0, True, 1234), got)
+
+    def test_json_failed_move_exits_1_with_the_reason_in_error(self):
+        local = str(self.here / "missing")
+        code, got = self.move_json("get", "~/not-there-json.txt", local)
+        self.assertEqual((code, got["ok"], got["bytes"], got["remote"], got["local"]),
+                         (1, False, 0, "~/not-there-json.txt", local), got)
+        self.assertIn("not-there-json.txt: no such file or folder", got["error"])
+        (self.there / "kept.txt").write_text("old")
+        (self.here / "kept.txt").write_text("new")
+        code, put = self.move_json("put", str(self.here / "kept.txt"), "~/kept.txt")
+        self.assertEqual((code, put["ok"], put["bytes"]), (1, False, 0), put)
+        self.assertIn("--force", put["error"])
+        code, put = self.move_json("put", "--force", str(self.here / "kept.txt"), "~/kept.txt")
+        self.assertEqual((code, put["ok"], put["bytes"]), (0, True, 3), put)
+
+    def test_json_unreachable_target_keeps_its_exit_code(self):
+        dead = f"{lan_address()}:{free_port()}"
+        ctl = Controller()
+        self.addCleanup(ctl.close)
+        ctl.remember(dead, self.target.salt)
+        r = ctl.headless("get", "--json", dead, "~/x", str(self.here / "x"))
+        got = json.loads(r.stdout)
+        self.assertEqual((r.returncode, got["ok"], got["bytes"]), (127, False, 0), r.stdout)
+        self.assertIn("reach", got["error"])
+
 
 @unittest.skipUnless(sys.platform == "darwin", "Mac harness; Windows is ticket 08")
 class QuietAndLogged(unittest.TestCase):
