@@ -379,11 +379,13 @@ class WindowsExec(WindowsCase):
         since = len(log_lines(self.target))
         r = self.exec("cmd", "/d", "/c", "exit 3")
         self.assertEqual(r.returncode, 3, r.stderr)
-        [line] = wait_for_lines(self.target, since)
+        login, started, line = wait_for_lines(self.target, since, 3)
         self.assertEqual(self.target.command_log(), self.target.program_data / "BoringRemote/commands.log")
         self.assertRegex(line[0], ISO_TIME)
         self.assertRegex(line[1], r"\S.* \(\S+\)$")
-        self.assertEqual(line[2:], ["exec", "cmd /d /c 'exit 3'", "exit 3"])
+        self.assertEqual([login[2:], started[2:], line[2:]],
+                         [["login", "-", "ok"], ["exec", "cmd /d /c 'exit 3'", "started"],
+                          ["exec", "cmd /d /c 'exit 3'", "exit 3"]])
 
     def test_the_command_log_folder_is_closed_to_other_users(self):
         """SYSTEM writes there: a folder Users could reach into would let them aim SYSTEM's writes,
@@ -559,7 +561,8 @@ class WindowsGetPut(WindowsCase):
         self.assertEqual(self.move("get", str(dest), str(self.here / "two.txt")).returncode, 0)
         r = self.move("get", str(self.there / "not-logged.txt"), str(self.here / "three.txt"))
         self.assertEqual(r.returncode, 1, r.stderr)
-        put, got, failed = wait_for_lines(self.target, since, 3)
+        lines = wait_for_lines(self.target, since, 8)
+        put, got, failed = [l for l in lines if l[2] in ("get", "put")]
         self.assertEqual([put[2], put[3], put[4]], ["put", str(dest), "ok, 5 bytes"])
         self.assertEqual([got[2], got[3], got[4]], ["get", str(dest), "ok, 5 bytes"])
         self.assertEqual(failed[2], "get")
