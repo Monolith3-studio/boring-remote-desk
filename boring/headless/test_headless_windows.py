@@ -625,6 +625,87 @@ class WindowsTargets(WindowsCase):
         self.assertEqual((r.returncode, r.stdout.strip().lower()), (0, self.user.lower()), r.stderr)
 
 
+def gui_subsystem(exe):
+    """Marks a copy of the test binary a Windows GUI program, as the release build links it (no
+    console of its own: output reaches a caller only through the handles it was given)."""
+    with open(exe, "r+b") as f:
+        f.seek(0x3C)
+        pe = int.from_bytes(f.read(4), "little")
+        f.seek(pe + 4 + 20 + 68)  # PE signature, COFF header, then the optional header's Subsystem
+        f.write((2).to_bytes(2, "little"))
+
+
+@unittest.skipUnless(sys.platform == "win32" and (HERE / "boring-remote.cmd").exists(),
+                     "Windows build PC harness, with ticket 10's boring-remote.cmd")
+class WindowsWrapper(WindowsCase):
+    """boring-remote.cmd beside a release-like BoringRemote.exe, run by name from a new cmd the way
+    a person or a script on a Windows Controller meets it."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.dir = open_dir("bh-wrapper-")
+        shutil.copy2(BIN, cls.dir / "BoringRemote.exe")
+        gui_subsystem(cls.dir / "BoringRemote.exe")
+        shutil.copy2(HERE / "boring-remote.cmd", cls.dir / "boring-remote.cmd")
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        shutil.rmtree(cls.dir, ignore_errors=True)
+
+    def by_name(self, line, input=None):
+        """`line` in a new cmd whose PATH has the wrapper's folder, as the installer leaves it."""
+        env = {**self.ctl.env(), "PATH": f"{self.dir};{os.environ['SystemRoot']}\\System32"}
+        # A string, so the line reaches cmd as typed (a list would escape its quotes C-style).
+        r = subprocess.run(f'cmd /d /s /c "{line}"', env=env, input=input,
+                           stdin=None if input is not None else subprocess.DEVNULL,
+                           capture_output=True, timeout=60, cwd=self.ctl.home)
+        return Result(r)
+
+    def test_exec_by_name_prints_the_console_user(self):
+        r = self.by_name(f"boring-remote exec {self.target.id} -- whoami")
+        self.assertEqual((r.returncode, r.stdout.strip().lower(), r.stderr), (0, self.user.lower(), ""))
+
+    def test_exit_codes_pass_through(self):
+        r = self.by_name(f'boring-remote exec {self.target.id} -- cmd /d /c "exit 7"')
+        self.assertEqual(r.returncode, 7, r.stderr)
+        r = self.by_name("boring-remote exec no-such-target-08 -- whoami")
+        self.assertEqual(r.returncode, 126, r.stderr)
+
+    def test_stdout_stderr_stdin_and_json_reach_the_caller(self):
+        code = "import sys; d = sys.stdin.read(); print(d.strip()); print('err', file=sys.stderr)"
+        r = self.by_name(f'boring-remote exec {self.target.id} -- "{PY}" -c "{code}"', input=b"piped\n")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "piped\n", "err\n"))
+        r = self.by_name(f'boring-remote exec --json {self.target.id} -- cmd /d /c "exit 3"')
+        self.assertEqual((r.returncode, json.loads(r.raw_stdout)["exit_code"]), (3, 3), r.stderr)
+
+    @unittest.expectedFailure
+    def test_a_tunnel_by_name_stops_on_ctrl_break(self):
+        """Known gap on a Windows Controller (not the Target): the release exe is a GUI program, so a
+        console's Ctrl-C or Ctrl-Break never reaches it through the wrapper, and killing the
+        wrapper's cmd leaves the tunnel running. Stopping it takes the exe itself (taskkill /T)."""
+        web, lport = WebServer(), free_port()
+        self.addCleanup(web.stop)
+        env = {**self.ctl.env(), "PATH": f"{self.dir};{os.environ['SystemRoot']}\\System32"}
+        proc = subprocess.Popen(f'cmd /d /s /c "boring-remote tunnel {self.target.id} {web.port} {lport}"', env=env,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                cwd=self.ctl.home, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+        tree_kill = ["taskkill", "/F", "/T", "/PID", str(proc.pid)]
+        self.addCleanup(proc.communicate)
+        self.addCleanup(lambda: proc.poll() is None and subprocess.run(tree_kill, capture_output=True))
+        self.assertEqual(first_line(proc).strip(), str(lport))
+        self.assertEqual(fetch(lport), WebServer.BODY)
+        proc.send_signal(signal.CTRL_BREAK_EVENT)
+        try:
+            proc.wait(10)
+        except subprocess.TimeoutExpired:
+            subprocess.run(tree_kill, capture_output=True)
+            self.fail("Ctrl-Break didn't stop the tunnel through boring-remote.cmd")
+        with self.assertRaises(OSError):
+            socket.create_connection(("127.0.0.1", lport), timeout=2).close()
+
+
 class CommandLineFile(unittest.TestCase):
     """src/headless/target/as_user/command_line.rs (what a Windows run starts) is std only: its
     #[test]s run with plain rustc, on any machine."""
