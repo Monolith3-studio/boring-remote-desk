@@ -10,6 +10,7 @@
 #   3 Flutter SDK patch, vcpkg deps                           4 build.py (unsigned, MIN_MACOS_VERSION)
 #   5 smoke test + install-update.sh + ad-hoc seal + BoringRemote-<v>-macos-arm64-unsigned.zip
 #   6 DMG suite, sign, dmgbuild, mount and verify (boring/dmg/release-mac.sh), sha256
+#   6b signed BoringRemote-<v>-macos-arm64.zip (install.sh)
 #   7 Update package BoringRemote-<v>-macos-arm64.app.tar.xz   8 the-boring-remote-version.json (unsigned)
 # Then, by hand: boring/release/sign-release <out dir>. Nothing is uploaded or published here.
 #
@@ -70,6 +71,7 @@ BASE=BoringRemote-$VER-macos-arm64
 if [ $MODE = keychain ]; then DMG=$BASE.dmg; else DMG=$BASE-adhoc.dmg; fi
 PKG=$BASE.app.tar.xz
 ZIP=$BASE-unsigned.zip
+SZIP=$BASE.zip  # the signed app for install.sh (keychain builds only)
 VF=the-boring-remote-version.json
 WORK=${BR_WORK:-${TMPDIR:-/tmp}/boring-release-$VER}
 WORK=${WORK%/}
@@ -211,7 +213,7 @@ else
 fi
 echo "build-mac: outputs:"
 for f in "$DMG" "$DMG.sha256" "$PKG"; do echo "  $OUT/$f"; done
-[ $MODE = keychain ] && echo "  $OUT/$VF"
+[ $MODE = keychain ] && echo "  $OUT/$VF" && echo "  $OUT/$SZIP"
 [ -z "$FROM_APP" ] && echo "  $OUT/$ZIP"
 if [ ${#problems[@]} -gt 0 ]; then
   printf 'build-mac: toolchain missing: %s\n' "${problems[@]}"
@@ -245,6 +247,8 @@ $DRY || git -C "$REPO" show "$TAG:Cargo.toml" > "$WORK/Cargo.toml"
 $DRY || git -C "$REPO" show "$TAG:boring/min-version" > "$WORK/min-version"
 for f in "$DMG" "$DMG.sha256" "$PKG" "$VF"; do $DRY || rm -f "$OUT/$f"; done
 sign_and_dmg
+# install.sh's zip: the app as signed above (an ad-hoc one would cost TCC grants on update)
+if [ $MODE = keychain ]; then $DRY || rm -f "$OUT/$SZIP"; run ditto -c -k --keepParent "$APP" "$OUT/$SZIP"; fi
 in_src boring/dmg/make-update-package.sh "$APP" "$VER" "$OUT"
 if [ $MODE = keychain ]; then
   in_src boring/dmg/write-version-file.sh "$WORK/Cargo.toml" "$TAG" "$OUT/$DMG" "$OUT/$PKG" "$WORK/min-version" "$OUT"

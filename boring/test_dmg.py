@@ -245,7 +245,7 @@ class VersionFile(unittest.TestCase):
         self.assertEqual(got, {
             "version": "1.5.0",
             "sha256": hashlib.sha256(b"not really a dmg").hexdigest(),
-            "url": "https://boringlabs.online/downloads/BoringRemote-1.5.0-macos-arm64.dmg",
+            "url": "https://updates.boringlabs.online/remote/BoringRemote-1.5.0-macos-arm64.dmg",
             "package_sha256": hashlib.sha256(b"not really a package").hexdigest(),
             "package_sig": "",
             "min_version": "1.4.0",

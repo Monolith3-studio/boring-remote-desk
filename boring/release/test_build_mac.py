@@ -92,12 +92,12 @@ class DryRun(unittest.TestCase):
         self.assertIn(f'signing: keychain identity "Boring Remote Code Signing" ({PIN})', out)
         for name in ("BoringRemote-1.8.0-macos-arm64.dmg", "BoringRemote-1.8.0-macos-arm64.dmg.sha256",
                      "BoringRemote-1.8.0-macos-arm64.app.tar.xz", "the-boring-remote-version.json",
-                     "BoringRemote-1.8.0-macos-arm64-unsigned.zip"):
+                     "BoringRemote-1.8.0-macos-arm64-unsigned.zip", "BoringRemote-1.8.0-macos-arm64.zip"):
             self.assertIn(f"  {self.out}/{name}\n", out)
         steps = ["boring/rebrand.py", "boring/check.py", "flutter_rust_bridge_codegen", "vcpkg",
                  "build.py --flutter --unix-file-copy-paste --screencapturekit", "--version",
                  "BoringRemote-1.8.0-macos-arm64-unsigned.zip", "boring/test_dmg.py",
-                 "boring/dmg/release-mac.sh", "boring/dmg/make-update-package.sh",
+                 "boring/dmg/release-mac.sh", "BoringRemote-1.8.0-macos-arm64.zip", "boring/dmg/make-update-package.sh",
                  "boring/dmg/write-version-file.sh"]
         at = [out.index(s, out.index("plan:")) for s in steps]
         self.assertEqual(at, sorted(at), out)
@@ -112,6 +112,8 @@ class DryRun(unittest.TestCase):
         self.assertIn("BoringRemote-1.8.0-macos-arm64-adhoc.dmg", out)
         self.assertNotIn("the-boring-remote-version.json", out)
         self.assertNotIn("write-version-file.sh", out)
+        # install.sh's zip must carry the identity: an ad-hoc app over a signed one loses TCC grants
+        self.assertNotIn("BoringRemote-1.8.0-macos-arm64.zip", out)
 
     def test_adhoc_flag_forces_adhoc_with_an_identity_present(self):
         out = self.plan("--adhoc", "v1.8.0")
