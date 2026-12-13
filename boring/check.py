@@ -3091,6 +3091,26 @@ def headless_exec_checks(c):
            all(0 <= i < scope for i in at), f"hooks at {at}, scope check at {scope}")
 
 
+def headless_files_check(c):
+    """1.9.0 get/put: a headless session's file messages stay in the server process, ahead of the
+    file-transfer arm that hands them to the connection manager (which would open a window)."""
+    conn = c.read("src/server/connection.rs")
+    hook = conn.find("crate::headless::files::Mover::wants(&msg)")
+    cm_arm = conn.find("Some(message::Union::FileAction(fa)) => {")
+    c.fact("headless get/put never reaches the connection manager (1.9.0)",
+           0 <= hook < cm_arm and "boring_headless_files: crate::headless::files::Mover," in conn,
+           f"hook at {hook}, file-transfer arm at {cm_arm}")
+
+
+def headless_tunnel_checks(c):
+    """1.9.0 (ADR 0006, ticket 04): a headless tunnel is checked against localhost before the password."""
+    conn = c.read("src/server/connection.rs")
+    guard = conn.find("crate::headless::target::tunnel::refusal(lr.boring_headless, &lr.my_id, &pf)")
+    c.fact("a headless tunnel reaches only the Target's localhost, checked before the password (1.9.0)",
+           0 <= guard < conn.find("self.validate_password(")
+           and "pub const LOCAL_ONLY" in c.read("src/headless/target/tunnel.rs"))
+
+
 def run_checks(root):
     c = Check(root)
     workflow_guard(c)
@@ -3301,6 +3321,8 @@ def run_checks(root):
 
     headless_checks(c)  # 1.9.0, ADR 0006
     headless_exec_checks(c)  # 1.9.0 ticket 02
+    headless_files_check(c)  # 1.9.0 get/put (ticket 05)
+    headless_tunnel_checks(c)  # 1.9.0, ticket 04
 
     # protocol: every .proto in the tree is upstream's, byte for byte, except our pinned additions
     c.fact("protocol files are upstream's plus our LoginRequest fields and headless messages (boring/protocol.sha256)",

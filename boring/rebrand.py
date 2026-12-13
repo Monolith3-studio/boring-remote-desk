@@ -4851,6 +4851,53 @@ PATCHES += [
      "a headless run gets its session's stdin (1.9.0)"),
 ]
 
+# get/put (ticket 05): a headless session's file messages go to src/headless/files.rs in the server
+# process, never the connection manager (a headless session has none). After the scope check, so a
+# file transfer's own scope still applies; beside ticket 01's hook, not between its lines.
+_FIELD_READ_DIR = "    delayed_read_dir: Option<(String, bool)>,\n"
+_INIT_READ_DIR = "            delayed_read_dir: None,\n"
+_AFTER_SCOPE = _SCOPE_CHECK + "        }\n        // After handling CloseReason messages, proceed to process other message types\n"
+HEADLESS_FILES_FIELD = ("    #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+                        "    boring_headless_files: crate::headless::files::Mover, // boring-remote (1.9.0)\n")
+HEADLESS_FILES_INIT = ("            #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+                       "            boring_headless_files: Default::default(),\n")
+HEADLESS_FILES_HOOK = (
+    "            // boring-remote (1.9.0, ADR 0006): a headless session's get/put, here: no CM.\n"
+    "            #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+    "            if self.lr.boring_headless && crate::headless::files::Mover::wants(&msg) {\n"
+    "                let mut inner = self.inner.clone();\n"
+    "                let controller = format!(\"{} ({})\", self.lr.my_name, self.lr.my_id);\n"
+    "                self.boring_headless_files.take(msg, controller, move |m| inner.send(Arc::new(m)));\n"
+    "                return true;\n"
+    "            }\n")
+PATCHES += [
+    ("src/server/connection.rs", _FIELD_READ_DIR, _FIELD_READ_DIR + HEADLESS_FILES_FIELD,
+     "a headless session holds its own get/put (1.9.0)"),
+    ("src/server/connection.rs", _INIT_READ_DIR, _INIT_READ_DIR + HEADLESS_FILES_INIT,
+     "a headless session starts with no get/put (1.9.0)"),
+    ("src/server/connection.rs", _AFTER_SCOPE, _SCOPE_CHECK + HEADLESS_FILES_HOOK + _AFTER_SCOPE[len(_SCOPE_CHECK):],
+     "a headless session's get/put skips the connection manager (1.9.0)"),
+]
+
+# Headless tunnel (ticket 04): a headless port-forward login reaches the Target's own localhost
+# only; a screen session's keeps upstream's any-host behavior (src/headless/target/tunnel.rs).
+_PF_TARGET = "                    let (addr, _is_rdp) = Self::normalize_port_forward_target(&mut pf);\n"
+HEADLESS_TUNNEL_LOCAL = (
+    "                    // boring-remote (1.9.0, ADR 0006): a headless tunnel reaches this Target's own\n"
+    "                    // localhost only.\n"
+    "                    #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+    "                    if let Some(why) =\n"
+    "                        crate::headless::target::tunnel::refusal(lr.boring_headless, &lr.my_id, &pf)\n"
+    "                    {\n"
+    "                        self.send_login_error(why).await;\n"
+    "                        sleep(1.).await;\n"
+    "                        return false;\n"
+    "                    }\n")
+PATCHES += [
+    ("src/server/connection.rs", _PF_TARGET, _PF_TARGET + HEADLESS_TUNNEL_LOCAL,
+     "a headless tunnel reaches the Target's own localhost only (1.9.0)"),
+]
+
 COPIES = [
     ("msi/WixUIBannerBmp.bmp", f"{MSI}/Resources/WixUIBannerBmp.bmp", "MSI banner art, 493x58"),
     ("msi/WixUIDialogBmp.bmp", f"{MSI}/Resources/WixUIDialogBmp.bmp", "MSI dialog art, 493x312"),
@@ -4951,12 +4998,16 @@ def _patch(text, old, new):
 # Anchors that must be in their file exactly once (review L5): a second copy would put a trust
 # hook in twice, or somewhere the checks don't look. A count over one is a moved target.
 ONCE = {
+    "a headless tunnel reaches the Target's own localhost only (1.9.0)",
     "--headless <verb> runs before anything else starts (1.9.0)",
     "a headless login says so (1.9.0)",
     "a headless login is refused while Headless access is off (1.9.0)",
     "a headless session runs commands (1.9.0)",
     "a headless session's PeerInfo says the Target serves it (1.9.0)",
     "a headless run gets its session's stdin (1.9.0)",
+    "a headless session holds its own get/put (1.9.0)",
+    "a headless session starts with no get/put (1.9.0)",
+    "a headless session's get/put skips the connection manager (1.9.0)",
     "macOS and Windows tray Quit never uninstalls the service (1.8.2, 1.8.3)",
     "macOS Remote access off never uninstalls the service (1.8.2)",
     "Windows Remote access off never uninstalls the service (1.8.3)",

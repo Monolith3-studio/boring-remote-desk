@@ -21,6 +21,8 @@ use hbb_common::{
 
 use super::{EXIT_AUTH, EXIT_OFFLINE, EXIT_REFUSED, EXIT_TIMEOUT, PEER_FLAG};
 
+mod tunnel;
+
 const USAGE: &str = "usage: boring-remote exec [--timeout <seconds>] [--json] <target> -- <command> [args...]";
 
 /// `exec`'s own default, sent to the Target with every run (spec: 10 minutes).
@@ -35,6 +37,21 @@ pub fn main(args: &[String]) -> i32 {
         Some("exec") => match exec_args(&args[1..]) {
             Some(run) => rt.block_on(exec(run)),
             None => usage(),
+        },
+        Some("get") => match super::transfer::args(&args[1..]) {
+            Some((target, remote, local, false)) => rt.block_on(super::transfer::get(target, remote, local)),
+            _ => usage_of(super::transfer::GET_USAGE),
+        },
+        Some("put") => match super::transfer::args(&args[1..]) {
+            Some((target, local, remote, force)) => rt.block_on(super::transfer::put(target, local, remote, force)),
+            None => usage_of(super::transfer::PUT_USAGE),
+        },
+        Some("tunnel") => match tunnel::args(&args[1..]) {
+            Some(a) => rt.block_on(tunnel::tunnel(a)),
+            None => {
+                eprintln!("{}", tunnel::USAGE);
+                Ok(2)
+            }
         },
         _ => usage(),
     };
@@ -51,7 +68,7 @@ pub struct Failure {
 }
 
 impl Failure {
-    fn new(code: i32, message: impl Into<String>) -> Self {
+    pub(super) fn new(code: i32, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
@@ -66,6 +83,11 @@ fn fail(failure: Failure) -> i32 {
 
 fn usage() -> Result<i32, Failure> {
     eprintln!("{USAGE}");
+    Ok(2)
+}
+
+fn usage_of(line: &str) -> Result<i32, Failure> {
+    eprintln!("{line}");
     Ok(2)
 }
 
@@ -248,7 +270,11 @@ pub struct Session {
 
 impl Session {
     pub async fn connect(target: &str, conn_type: ConnType) -> Result<Self, Failure> {
-        let headless = Headless::new(target, conn_type);
+        Self::connect_as(Headless::new(target, conn_type), target, conn_type).await
+    }
+
+    /// `connect` with a login config the caller filled in first (a tunnel's port forward).
+    async fn connect_as(headless: Headless, target: &str, conn_type: ConnType) -> Result<Self, Failure> {
         if headless.lc.read().unwrap().load_config().password.is_empty() {
             return Err(Failure::new(
                 EXIT_AUTH,
@@ -341,7 +367,7 @@ fn serves_headless(pi: &PeerInfo) -> bool {
 }
 
 fn login_error(target: &str, err: &str) -> Failure {
-    let code = if err == super::OFF_ERROR {
+    let code = if err == super::OFF_ERROR || err == super::target::tunnel::LOCAL_ONLY {
         EXIT_REFUSED
     } else if err == LOGIN_MSG_OFFLINE {
         EXIT_OFFLINE

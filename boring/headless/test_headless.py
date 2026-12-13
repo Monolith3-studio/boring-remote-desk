@@ -15,12 +15,16 @@ import json
 import os
 import pathlib
 import shutil
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = pathlib.Path(__file__).resolve().parent
 APP = "BoringRemoteHeadlessTest"  # build-bin.sh's app name
@@ -142,6 +146,66 @@ class Controller:
     def close(self):
         shutil.rmtree(self.home, ignore_errors=True)
 
+    def start(self, *args):
+        """A verb that keeps running (tunnel); stdout is a pipe the test reads lines from."""
+        return subprocess.Popen([BIN, "--headless", *args], env={**os.environ, "HOME": self.home},
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=self.home)
+
+
+class WebServer:
+    """A small HTTP server on this machine, so on the Target's own localhost too."""
+    BODY = b"hello from the Target's localhost"
+
+    def __init__(self, host="127.0.0.1"):
+        body = self.BODY
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+
+        self.httpd = ThreadingHTTPServer((host, 0), Handler)
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def stop(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+def fetch(port):
+    direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with direct.open(f"http://127.0.0.1:{port}/", timeout=20) as r:
+        return r.read()
+
+
+def first_line(proc, timeout=30):
+    """The tunnel's first stdout line, or fail with its stderr if it never comes."""
+    out = []
+    t = threading.Thread(target=lambda: out.append(proc.stdout.readline()), daemon=True)
+    t.start()
+    t.join(timeout)
+    if not out or not out[0]:
+        proc.kill()
+        raise AssertionError(f"tunnel printed nothing (exit {proc.wait()}): {proc.stderr.read()}")
+    return out[0]
+
+
+def stop(proc):
+    """SIGTERM, as a script or the MCP tool stops a background tunnel; its exit code."""
+    proc.send_signal(signal.SIGTERM)
+    try:
+        return proc.wait(10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        raise
+
 
 @unittest.skipUnless(sys.platform == "darwin", "Mac harness; Windows is ticket 08")
 class HeadlessOn(unittest.TestCase):
@@ -245,6 +309,44 @@ class HeadlessOn(unittest.TestCase):
         self.assertEqual(r.stdout, "")
         self.assertIn("remember", r.stderr.lower())
 
+    def tunnel(self, *args):
+        proc = self.ctl.start("tunnel", self.target.id, *args)
+        self.addCleanup(proc.communicate)  # cleanups run last-first: kill, then close the pipes
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        return proc
+
+    def web(self, host="127.0.0.1"):
+        web = WebServer(host)
+        self.addCleanup(web.stop)
+        return web
+
+    def test_tunnel_reaches_the_targets_localhost_and_sigterm_closes_it_exit_0(self):
+        web, lport = self.web(), free_port()
+        proc = self.tunnel(str(web.port), str(lport))
+        self.assertEqual(first_line(proc).strip(), str(lport))
+        self.assertEqual(fetch(lport), WebServer.BODY)
+        self.assertEqual(fetch(lport), WebServer.BODY)  # a second connection on the same tunnel
+        self.assertEqual(stop(proc), 0, proc.stderr.read())
+        with self.assertRaises(OSError):
+            socket.create_connection(("127.0.0.1", lport), timeout=2).close()
+
+    def test_tunnel_without_lport_prints_the_port_it_picked(self):
+        web = self.web()
+        proc = self.tunnel(str(web.port))
+        lport = int(first_line(proc))
+        self.assertEqual(fetch(lport), WebServer.BODY)
+        self.assertEqual(stop(proc), 0)
+
+    def test_tunnel_to_another_host_is_refused_125_and_logged(self):
+        web = self.web("0.0.0.0")  # reachable on the LAN address, so only the refusal stops it
+        other = f"{lan_address()}:{web.port}"
+        r = self.ctl.headless("tunnel", self.target.id, other, str(free_port()))
+        self.assertEqual(r.returncode, 125, r.stderr)
+        self.assertEqual(r.stdout, "")
+        self.assertIn("localhost", r.stderr)
+        log = (pathlib.Path(self.target.home) / "server.log").read_text(errors="replace")
+        self.assertIn(f"headless tunnel refused: {other}", log)
+
     def test_unreachable_target_exits_127_fast(self):
         dead = f"{lan_address()}:{free_port()}"
         self.ctl.remember(dead, self.target.salt)
@@ -272,6 +374,120 @@ class HeadlessOff(unittest.TestCase):
         self.assertEqual(r.returncode, 125, r.stderr)
         self.assertEqual(r.stdout, "")
         self.assertIn("Headless access", r.stderr)
+
+
+@unittest.skipUnless(sys.platform == "darwin", "Mac harness; Windows is ticket 08")
+class GetPut(unittest.TestCase):
+    """get/put (ticket 05). The Target's home is its temp HOME, so `~/...` lands there."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.target = Target(headless=True)
+        cls.there = pathlib.Path(cls.target.home)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.target.stop()
+
+    def setUp(self):
+        self.ctl = Controller()
+        self.addCleanup(self.ctl.close)
+        self.ctl.remember(self.target.id, self.target.salt)
+        self.here = pathlib.Path(tempfile.mkdtemp(prefix="bh-files-"))
+        self.addCleanup(shutil.rmtree, self.here, True)
+
+    def move(self, verb, *args):
+        return self.ctl.headless(verb, self.target.id, *args, timeout=120)
+
+    def test_a_file_put_then_got_back_is_byte_identical(self):
+        data = os.urandom(9 * 1024 * 1024 + 17)  # past the flow-control window both ways
+        (self.here / "deck.bin").write_bytes(data)
+        r = self.move("put", str(self.here / "deck.bin"), str(self.there / "deck.bin"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.there / "deck.bin").read_bytes(), data)
+        r = self.move("get", str(self.there / "deck.bin"), str(self.here / "back.bin"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.here / "back.bin").read_bytes(), data)
+
+    def tree(self, root):
+        """{relative path: bytes, or None for a folder} under root."""
+        return {p.relative_to(root).as_posix(): (None if p.is_dir() else p.read_bytes())
+                for p in sorted(root.rglob("*"))}
+
+    def test_a_folder_put_then_got_back_copies_the_tree(self):
+        lib = self.here / "Library"
+        (lib / "Playlists/Sunday").mkdir(parents=True)
+        (lib / "Empty").mkdir()
+        (lib / "a.pro").write_bytes(b"slide one")
+        (lib / ".hidden").write_bytes(b"dot file")
+        (lib / "Playlists/Sunday/b.pro").write_bytes(os.urandom(200_000))
+        (lib / "Playlists/zero.txt").write_bytes(b"")
+        r = self.move("put", str(lib), str(self.there / "LibCopy"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.tree(self.there / "LibCopy"), self.tree(lib))
+        back = self.here / "back"
+        back.mkdir()
+        r = self.move("get", str(self.there / "LibCopy"), str(back))  # an existing folder: goes inside
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.tree(back / "LibCopy"), self.tree(lib))
+
+    def test_tilde_is_the_logged_in_users_home_on_the_target(self):
+        (self.here / "note.txt").write_text("from the Controller")
+        r = self.move("put", str(self.here / "note.txt"), "~/tilde-note.txt")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.there / "tilde-note.txt").read_text(), "from the Controller")
+        (self.there / "Documents").mkdir(exist_ok=True)
+        (self.there / "Documents/log.txt").write_text("from the Target")
+        r = self.move("get", "~/Documents/log.txt", str(self.here / "log.txt"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.here / "log.txt").read_text(), "from the Target")
+
+    def test_put_onto_an_existing_file_needs_force(self):
+        (self.there / "keep.txt").write_text("old")
+        (self.here / "keep.txt").write_text("new")
+        r = self.move("put", str(self.here / "keep.txt"), "~/keep.txt")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("--force", r.stderr)
+        self.assertEqual((self.there / "keep.txt").read_text(), "old")
+        r = self.move("put", "--force", str(self.here / "keep.txt"), "~/keep.txt")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.there / "keep.txt").read_text(), "new")
+
+    def test_put_into_an_existing_folder_checks_the_name_it_lands_on(self):
+        (self.there / "Inbox").mkdir(exist_ok=True)
+        (self.there / "Inbox/bundle.zip").write_text("old")
+        (self.here / "bundle.zip").write_text("new")
+        r = self.move("put", str(self.here / "bundle.zip"), "~/Inbox")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual((self.there / "Inbox/bundle.zip").read_text(), "old")
+        r = self.move("put", str(self.here / "bundle.zip"), "~/Inbox", "--force")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.there / "Inbox/bundle.zip").read_text(), "new")
+
+    def test_a_missing_remote_path_fails_naming_it(self):
+        r = self.move("get", "~/not-there.txt", str(self.here / "x"))
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("not-there.txt: no such file or folder", r.stderr)
+        self.assertFalse((self.here / "x").exists())
+
+
+class FileErrorWording(unittest.TestCase):
+    """src/headless/file_errors.rs is std only: its #[test]s run with plain rustc (the real TCC
+    denial needs a Mac Target without Full Disk Access: acceptance, ticket 12)."""
+
+    def test_the_rust_unit_tests_pass(self):
+        rustc = shutil.which("rustc")
+        if not rustc:
+            self.skipTest("no rustc here")
+        out = tempfile.mkdtemp(prefix="bh-fe-")
+        self.addCleanup(shutil.rmtree, out, True)
+        src = HERE.parent.parent / "src/headless/file_errors.rs"
+        build = subprocess.run([rustc, "--edition", "2021", "--test", str(src), "-o", f"{out}/t"],
+                               capture_output=True, text=True)
+        self.assertEqual(build.returncode, 0, build.stderr)
+        run = subprocess.run([f"{out}/t"], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertNotIn("running 0 tests", run.stdout)
 
 
 if __name__ == "__main__":
