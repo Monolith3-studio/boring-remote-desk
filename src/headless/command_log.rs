@@ -5,6 +5,10 @@
 //! Tabs and line breaks inside a field become spaces, so a line is always one record of 5 fields.
 //! The file rotates at 5 MB, keeping 3 old files (`commands.log.1` newest .. `.3` oldest).
 //!
+//! Only the server's own user (and on Windows Administrators) can reach the folder, and nothing in
+//! it is followed: a link where the folder or the log should be is refused, never written through.
+//! A Windows server is SYSTEM writing into ProgramData, where any user may create things.
+//!
 //! Std only, so its tests run with plain `rustc --test` (boring/headless/test_headless.py).
 
 use std::{
@@ -65,13 +69,59 @@ fn field(s: &str) -> String {
 /// Writes `line` at the end of `path`, rotating first when it would pass `cap` bytes.
 pub fn write(path: &Path, line: &str, cap: u64) -> io::Result<()> {
     if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
+        private_dir(dir)?;
     }
-    let size = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let size = fs::symlink_metadata(path).map(|m| m.len()).unwrap_or(0);
     if size > 0 && size + line.len() as u64 > cap {
         rotate(path)?;
     }
-    OpenOptions::new().create(true).append(true).open(path)?.write_all(line.as_bytes())
+    open(path)?.write_all(line.as_bytes())
+}
+
+fn not_followed(what: &Path) -> io::Error {
+    io::Error::new(io::ErrorKind::Other, format!("{} is a link, not followed", what.display()))
+}
+
+#[cfg(unix)]
+fn private_dir(dir: &Path) -> io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    if fs::symlink_metadata(dir)?.file_type().is_symlink() {
+        return Err(not_followed(dir));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn open(path: &Path) -> io::Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    #[cfg(target_os = "macos")]
+    const O_NOFOLLOW: i32 = 0x0100;
+    #[cfg(not(target_os = "macos"))]
+    const O_NOFOLLOW: i32 = 0o400000;
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .custom_flags(O_NOFOLLOW)
+        .open(path)
+}
+
+#[cfg(windows)]
+use win::private_dir;
+
+#[cfg(windows)]
+fn open(path: &Path) -> io::Result<fs::File> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    let file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .custom_flags(win::FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    if file.metadata()?.file_attributes() & win::FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(not_followed(path));
+    }
+    Ok(file)
 }
 
 /// `log` -> `log.1` -> `log.2` -> `log.3`; the old `log.3` is gone.
@@ -85,12 +135,235 @@ fn rotate(path: &Path) -> io::Result<()> {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
         _ => {}
     }
+    // remove_file and rename act on a link itself, never on what it points at.
     for n in (1..KEEP).rev() {
-        if old(n).exists() {
+        if fs::symlink_metadata(old(n)).is_ok() {
             fs::rename(old(n), old(n + 1))?;
         }
     }
     fs::rename(path, old(1))
+}
+
+#[cfg(windows)]
+mod win {
+    //! The folder, closed: SYSTEM, Administrators and its owner (the server's own user when it isn't
+    //! SYSTEM), nothing inherited from ProgramData. One that already exists must be a real folder
+    //! owned by one of them; a folder a user made, or a link they put there, would let SYSTEM's
+    //! writes, renames and deletes land on files of their choosing.
+
+    use std::{
+        ffi::c_void,
+        fs, io,
+        os::windows::{
+            ffi::OsStrExt,
+            fs::{MetadataExt, OpenOptionsExt},
+            io::{AsRawHandle, RawHandle},
+        },
+        path::Path,
+        ptr::null_mut,
+    };
+
+    pub const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    pub const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const READ_CONTROL: u32 = 0x0002_0000;
+    const WRITE_DAC: u32 = 0x0004_0000;
+    const ERROR_ALREADY_EXISTS: i32 = 183;
+    const SDDL_REVISION_1: u32 = 1;
+    const SE_FILE_OBJECT: u32 = 1;
+    const OWNER_SECURITY_INFORMATION: u32 = 1;
+    const DACL_SECURITY_INFORMATION: u32 = 4;
+    const PROTECTED_DACL_SECURITY_INFORMATION: u32 = 0x8000_0000;
+    const SE_DACL_PROTECTED: u16 = 0x1000;
+    const TOKEN_QUERY: u32 = 8;
+    const TOKEN_USER: i32 = 1;
+    const WIN_LOCAL_SYSTEM_SID: i32 = 22;
+    const WIN_BUILTIN_ADMINISTRATORS_SID: i32 = 26;
+    /// Full control for SYSTEM, Administrators and the owner; protected (`P`): nothing inherited.
+    const SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)";
+
+    pub fn private_dir(dir: &Path) -> io::Result<()> {
+        if let Some(parent) = dir.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let ours = Local::sddl(SDDL)?;
+        let sa = SecurityAttributes {
+            length: std::mem::size_of::<SecurityAttributes>() as u32,
+            descriptor: ours.0,
+            inherit: 0,
+        };
+        let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
+        if unsafe { CreateDirectoryW(wide.as_ptr(), &sa) } != 0 {
+            return Ok(());
+        }
+        let err = io::Error::last_os_error();
+        if err.raw_os_error() != Some(ERROR_ALREADY_EXISTS) {
+            return Err(err);
+        }
+        let folder = fs::OpenOptions::new()
+            .access_mode(READ_CONTROL | WRITE_DAC)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(dir)?;
+        let attributes = folder.metadata()?.file_attributes();
+        if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 || attributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
+            return Err(super::not_followed(dir));
+        }
+        let (mut owner, mut descriptor) = (null_mut(), null_mut());
+        let found = unsafe {
+            GetSecurityInfo(
+                folder.as_raw_handle(),
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION,
+                &mut owner,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                &mut descriptor,
+            )
+        };
+        if found != 0 {
+            return Err(io::Error::from_raw_os_error(found as i32));
+        }
+        let descriptor = Local(descriptor);
+        if !trusted(owner)? {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("{} belongs to another user; not used", dir.display()),
+            ));
+        }
+        let (mut control, mut revision) = (0u16, 0u32);
+        if unsafe { GetSecurityDescriptorControl(descriptor.0, &mut control, &mut revision) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if control & SE_DACL_PROTECTED != 0 {
+            return Ok(());
+        }
+        // A trusted owner's folder that still inherits ProgramData's access: closed the same way.
+        let (mut present, mut dacl, mut defaulted) = (0, null_mut(), 0);
+        if unsafe { GetSecurityDescriptorDacl(ours.0, &mut present, &mut dacl, &mut defaulted) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let set = unsafe {
+            SetSecurityInfo(
+                folder.as_raw_handle(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                null_mut(),
+                null_mut(),
+                dacl,
+                null_mut(),
+            )
+        };
+        if set != 0 {
+            return Err(io::Error::from_raw_os_error(set as i32));
+        }
+        Ok(())
+    }
+
+    /// SYSTEM, Administrators, or this process's own user.
+    fn trusted(owner: *mut c_void) -> io::Result<bool> {
+        let well_known = |kind| unsafe { IsWellKnownSid(owner, kind) } != 0;
+        if well_known(WIN_LOCAL_SYSTEM_SID) || well_known(WIN_BUILTIN_ADMINISTRATORS_SID) {
+            return Ok(true);
+        }
+        let mut token = null_mut();
+        if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // TOKEN_USER (a SID pointer and attributes) and the SID it points into.
+        let mut buf = [0usize; 64];
+        let mut len = 0u32;
+        let got = unsafe {
+            GetTokenInformation(token, TOKEN_USER, buf.as_mut_ptr().cast(), std::mem::size_of_val(&buf) as u32, &mut len)
+        };
+        let err = io::Error::last_os_error();
+        unsafe { CloseHandle(token) };
+        if got == 0 {
+            return Err(err);
+        }
+        Ok(unsafe { EqualSid(owner, buf[0] as *mut c_void) } != 0)
+    }
+
+    /// Memory Windows handed out with LocalAlloc.
+    struct Local(*mut c_void);
+
+    impl Local {
+        fn sddl(sddl: &str) -> io::Result<Self> {
+            let wide: Vec<u16> = sddl.encode_utf16().chain(Some(0)).collect();
+            let mut descriptor = null_mut();
+            let made = unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(wide.as_ptr(), SDDL_REVISION_1, &mut descriptor, null_mut())
+            };
+            if made == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(Self(descriptor))
+        }
+    }
+
+    impl Drop for Local {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { LocalFree(self.0) };
+            }
+        }
+    }
+
+    #[repr(C)]
+    struct SecurityAttributes {
+        length: u32,
+        descriptor: *mut c_void,
+        inherit: i32,
+    }
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl: *const u16,
+            revision: u32,
+            descriptor: *mut *mut c_void,
+            size: *mut u32,
+        ) -> i32;
+        fn GetSecurityInfo(
+            handle: RawHandle,
+            object: u32,
+            info: u32,
+            owner: *mut *mut c_void,
+            group: *mut *mut c_void,
+            dacl: *mut *mut c_void,
+            sacl: *mut *mut c_void,
+            descriptor: *mut *mut c_void,
+        ) -> u32;
+        fn SetSecurityInfo(
+            handle: RawHandle,
+            object: u32,
+            info: u32,
+            owner: *mut c_void,
+            group: *mut c_void,
+            dacl: *mut c_void,
+            sacl: *mut c_void,
+        ) -> u32;
+        fn GetSecurityDescriptorControl(descriptor: *mut c_void, control: *mut u16, revision: *mut u32) -> i32;
+        fn GetSecurityDescriptorDacl(
+            descriptor: *mut c_void,
+            present: *mut i32,
+            dacl: *mut *mut c_void,
+            defaulted: *mut i32,
+        ) -> i32;
+        fn IsWellKnownSid(sid: *mut c_void, kind: i32) -> i32;
+        fn EqualSid(a: *mut c_void, b: *mut c_void) -> i32;
+        fn OpenProcessToken(process: RawHandle, access: u32, token: *mut RawHandle) -> i32;
+        fn GetTokenInformation(token: RawHandle, class: i32, info: *mut c_void, len: u32, returned: *mut u32) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateDirectoryW(path: *const u16, attributes: *const SecurityAttributes) -> i32;
+        fn LocalFree(memory: *mut c_void) -> *mut c_void;
+        fn GetCurrentProcess() -> RawHandle;
+        fn CloseHandle(handle: RawHandle) -> i32;
+    }
 }
 
 /// `2026-12-12T17:05:03Z`.
@@ -165,6 +438,31 @@ mod tests {
         let mut names: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
         names.sort();
         assert_eq!(names, ["commands.log", "commands.log.1", "commands.log.2", "commands.log.3"]);
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_its_user_can_read_the_log() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = temp("private");
+        write(&path, "one\n", CAP).unwrap();
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode(path.parent().unwrap()), mode(&path)), (0o700, 0o600));
+        fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_place_of_the_log_is_never_written_through() {
+        let path = temp("link");
+        let dir = path.parent().unwrap().to_owned();
+        fs::create_dir_all(&dir).unwrap();
+        let elsewhere = dir.join("elsewhere");
+        fs::write(&elsewhere, "theirs\n").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+        assert!(write(&path, "one\n", CAP).is_err());
+        assert_eq!(fs::read_to_string(&elsewhere).unwrap(), "theirs\n");
         fs::remove_dir_all(dir).ok();
     }
 

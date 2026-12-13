@@ -385,6 +385,20 @@ class WindowsExec(WindowsCase):
         self.assertRegex(line[1], r"\S.* \(\S+\)$")
         self.assertEqual(line[2:], ["exec", "cmd /d /c 'exit 3'", "exit 3"])
 
+    def test_the_command_log_folder_is_closed_to_other_users(self):
+        """SYSTEM writes there: a folder Users could reach into would let them aim SYSTEM's writes,
+        renames and deletes (review S2). Nothing is inherited from ProgramData."""
+        r = self.exec("cmd", "/d", "/c", "exit 0")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        wait_for_lines(self.target, 0)
+        folder = self.target.command_log().parent
+        out = powershell(f"$a = Get-Acl -LiteralPath '{folder}'; $a.AreAccessRulesProtected; "
+                         "$a.Access | ForEach-Object { $_.IdentityReference.Translate("
+                         "[System.Security.Principal.SecurityIdentifier]).Value }").split()
+        self.assertEqual(out[0], "True", out)
+        # SYSTEM, Administrators, OWNER RIGHTS: no Users, Authenticated Users, Everyone.
+        self.assertLessEqual(set(out[1:]), {"S-1-5-18", "S-1-5-32-544", "S-1-3-4"}, out)
+
     def test_no_saved_password_is_refused_126_with_how_to_save_one(self):
         ctl = Controller()
         self.addCleanup(ctl.close)
@@ -568,6 +582,25 @@ class WindowsGetPut(WindowsCase):
         r = self.move("get", "~/not-there-08.txt", str(self.here / "x"))
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertIn("not-there-08.txt: no such file or folder", r.stderr)
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows build PC harness")
+class WindowsCommandLogLink(WindowsCase):
+    """A user can make %ProgramData%\\BoringRemote before the server does. A link there is never
+    written through: the session still runs, its line just isn't written (review S2)."""
+
+    def test_a_link_in_place_of_the_folder_is_not_written_through(self):
+        elsewhere = open_dir("bh-elsewhere-")
+        self.addCleanup(shutil.rmtree, elsewhere, True)
+        folder = self.target.command_log().parent
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        made = subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(folder), str(elsewhere)],
+                              capture_output=True, text=True)
+        self.assertEqual(made.returncode, 0, made.stdout + made.stderr)
+        r = self.exec("cmd", "/d", "/c", "exit 0")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        time.sleep(2)
+        self.assertEqual(list(elsewhere.iterdir()), [])
 
 
 @unittest.skipUnless(sys.platform == "win32", "Windows build PC harness")
