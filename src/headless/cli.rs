@@ -21,6 +21,7 @@ use hbb_common::{
 
 use super::{EXIT_AUTH, EXIT_OFFLINE, EXIT_REFUSED, EXIT_TIMEOUT, PEER_FLAG};
 
+mod targets;
 mod tunnel;
 
 const USAGE: &str = "usage: boring-remote exec [--timeout <seconds>] [--json] <target> -- <command> [args...]";
@@ -34,6 +35,13 @@ pub fn main(args: &[String]) -> i32 {
         Err(err) => return fail(Failure::new(EXIT_OFFLINE, format!("can't start: {err}"))),
     };
     let result = match args.first().map(String::as_str) {
+        Some("targets") => match targets::args(&args[1..]) {
+            Some(json) => rt.block_on(targets::targets(json)),
+            None => {
+                eprintln!("{}", targets::USAGE);
+                Ok(2)
+            }
+        },
         Some("exec") => match exec_args(&args[1..]) {
             Some(run) => rt.block_on(exec(run)),
             None => usage(),
@@ -276,26 +284,24 @@ impl Session {
     /// `connect` with a login config the caller filled in first (a tunnel's port forward).
     async fn connect_as(headless: Headless, target: &str, conn_type: ConnType) -> Result<Self, Failure> {
         if headless.lc.read().unwrap().load_config().password.is_empty() {
-            return Err(Failure::new(
-                EXIT_AUTH,
-                format!(
-                    "no saved password for {target}. Connect to it once in the Boring Remote app \
-                     with \"Remember password\" ticked, then try again."
-                ),
-            ));
+            return Err(Failure::new(EXIT_AUTH, targets::not_saved(target)));
         }
+        // What `target` named (a saved name resolves to its ID in Headless::new); messages keep the
+        // name as typed.
+        let id = headless.get_id();
+        let id = id.as_str();
         let key = crate::get_key(false).await;
         let token = LocalConfig::get_option("access_token");
         let ((mut stream, _direct, pk, _kcp, _stream_type), _) =
-            Client::start(target, &key, &token, conn_type, headless.clone())
+            Client::start(id, &key, &token, conn_type, headless.clone())
                 .await
                 .map_err(|e| Failure::new(EXIT_OFFLINE, format!("can't reach {target}: {e}")))?;
-        if !stream.is_secured() && crate::client::boring_is_machine_id(target) {
+        if !stream.is_secured() && crate::client::boring_is_machine_id(id) {
             return Err(Failure::new(EXIT_REFUSED, crate::client::BORING_UNVERIFIED));
         }
         if stream.is_secured()
-            && crate::client::boring_is_machine_id(target)
-            && !crate::connect_plan::pin_target(target, pk.as_deref())
+            && crate::client::boring_is_machine_id(id)
+            && !crate::connect_plan::pin_target(id, pk.as_deref())
         {
             return Err(Failure::new(EXIT_REFUSED, base::direct_link::IDENTITY_CHANGED));
         }
@@ -389,7 +395,8 @@ struct Headless {
 impl Headless {
     fn new(target: &str, conn_type: ConnType) -> Self {
         let mut lc = LoginConfigHandler::default();
-        lc.initialize(target.to_owned(), conn_type, None, false, None, None, None);
+        // Every verb's Target, by saved name or by ID (ticket 06).
+        lc.initialize(targets::resolve(target), conn_type, None, false, None, None, None);
         lc.boring_headless = true;
         Self {
             lc: Arc::new(RwLock::new(lc)),
