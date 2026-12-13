@@ -275,6 +275,17 @@ class Targets(unittest.TestCase):
         self.assertEqual(fetch(int(first_line(proc))), WebServer.BODY)
         self.assertEqual(stop(proc), 0)
 
+    def test_put_and_get_by_saved_name(self):
+        here = pathlib.Path(tempfile.mkdtemp(prefix="bh-files-"))
+        self.addCleanup(shutil.rmtree, here, True)
+        (here / "note.txt").write_text("by name")
+        there = pathlib.Path(self.target.home) / "note-06.txt"
+        r = self.ctl.headless("put", "booth", str(here / "note.txt"), str(there), timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.ctl.headless("get", "booth", str(there), str(here / "back.txt"), timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((here / "back.txt").read_text(), "by name")
+
     def test_unknown_name_names_close_matches_and_points_to_targets(self):
         r = self.ctl.headless("exec", "boot", "--", "echo", "hi")
         self.assertEqual((r.returncode, r.stdout), (126, ""))
