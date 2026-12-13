@@ -14,12 +14,16 @@ import ipaddress
 import os
 import pathlib
 import shutil
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = pathlib.Path(__file__).resolve().parent
 APP = "BoringRemoteHeadlessTest"  # build-bin.sh's app name
@@ -134,6 +138,66 @@ class Controller:
     def close(self):
         shutil.rmtree(self.home, ignore_errors=True)
 
+    def start(self, *args):
+        """A verb that keeps running (tunnel); stdout is a pipe the test reads lines from."""
+        return subprocess.Popen([BIN, "--headless", *args], env={**os.environ, "HOME": self.home},
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=self.home)
+
+
+class WebServer:
+    """A small HTTP server on this machine, so on the Target's own localhost too."""
+    BODY = b"hello from the Target's localhost"
+
+    def __init__(self, host="127.0.0.1"):
+        body = self.BODY
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+
+        self.httpd = ThreadingHTTPServer((host, 0), Handler)
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def stop(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+def fetch(port):
+    direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with direct.open(f"http://127.0.0.1:{port}/", timeout=20) as r:
+        return r.read()
+
+
+def first_line(proc, timeout=30):
+    """The tunnel's first stdout line, or fail with its stderr if it never comes."""
+    out = []
+    t = threading.Thread(target=lambda: out.append(proc.stdout.readline()), daemon=True)
+    t.start()
+    t.join(timeout)
+    if not out or not out[0]:
+        proc.kill()
+        raise AssertionError(f"tunnel printed nothing (exit {proc.wait()}): {proc.stderr.read()}")
+    return out[0]
+
+
+def stop(proc):
+    """SIGTERM, as a script or the MCP tool stops a background tunnel; its exit code."""
+    proc.send_signal(signal.SIGTERM)
+    try:
+        return proc.wait(10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        raise
+
 
 @unittest.skipUnless(sys.platform == "darwin", "Mac harness; Windows is ticket 08")
 class HeadlessOn(unittest.TestCase):
@@ -170,6 +234,44 @@ class HeadlessOn(unittest.TestCase):
         self.assertEqual(r.returncode, 126, r.stderr)
         self.assertEqual(r.stdout, "")
         self.assertIn("remember", r.stderr.lower())
+
+    def tunnel(self, *args):
+        proc = self.ctl.start("tunnel", self.target.id, *args)
+        self.addCleanup(proc.communicate)  # cleanups run last-first: kill, then close the pipes
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        return proc
+
+    def web(self, host="127.0.0.1"):
+        web = WebServer(host)
+        self.addCleanup(web.stop)
+        return web
+
+    def test_tunnel_reaches_the_targets_localhost_and_sigterm_closes_it_exit_0(self):
+        web, lport = self.web(), free_port()
+        proc = self.tunnel(str(web.port), str(lport))
+        self.assertEqual(first_line(proc).strip(), str(lport))
+        self.assertEqual(fetch(lport), WebServer.BODY)
+        self.assertEqual(fetch(lport), WebServer.BODY)  # a second connection on the same tunnel
+        self.assertEqual(stop(proc), 0, proc.stderr.read())
+        with self.assertRaises(OSError):
+            socket.create_connection(("127.0.0.1", lport), timeout=2).close()
+
+    def test_tunnel_without_lport_prints_the_port_it_picked(self):
+        web = self.web()
+        proc = self.tunnel(str(web.port))
+        lport = int(first_line(proc))
+        self.assertEqual(fetch(lport), WebServer.BODY)
+        self.assertEqual(stop(proc), 0)
+
+    def test_tunnel_to_another_host_is_refused_125_and_logged(self):
+        web = self.web("0.0.0.0")  # reachable on the LAN address, so only the refusal stops it
+        other = f"{lan_address()}:{web.port}"
+        r = self.ctl.headless("tunnel", self.target.id, other, str(free_port()))
+        self.assertEqual(r.returncode, 125, r.stderr)
+        self.assertEqual(r.stdout, "")
+        self.assertIn("localhost", r.stderr)
+        log = (pathlib.Path(self.target.home) / "server.log").read_text(errors="replace")
+        self.assertIn(f"headless tunnel refused: {other}", log)
 
     def test_unreachable_target_exits_127_fast(self):
         dead = f"{lan_address()}:{free_port()}"

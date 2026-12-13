@@ -4853,6 +4853,25 @@ PATCHES += [
      "a headless session's get/put skips the connection manager (1.9.0)"),
 ]
 
+# Headless tunnel (ticket 04): a headless port-forward login reaches the Target's own localhost
+# only; a screen session's keeps upstream's any-host behavior (src/headless/target/tunnel.rs).
+_PF_TARGET = "                    let (addr, _is_rdp) = Self::normalize_port_forward_target(&mut pf);\n"
+HEADLESS_TUNNEL_LOCAL = (
+    "                    // boring-remote (1.9.0, ADR 0006): a headless tunnel reaches this Target's own\n"
+    "                    // localhost only.\n"
+    "                    #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+    "                    if let Some(why) =\n"
+    "                        crate::headless::target::tunnel::refusal(lr.boring_headless, &lr.my_id, &pf)\n"
+    "                    {\n"
+    "                        self.send_login_error(why).await;\n"
+    "                        sleep(1.).await;\n"
+    "                        return false;\n"
+    "                    }\n")
+PATCHES += [
+    ("src/server/connection.rs", _PF_TARGET, _PF_TARGET + HEADLESS_TUNNEL_LOCAL,
+     "a headless tunnel reaches the Target's own localhost only (1.9.0)"),
+]
+
 COPIES = [
     ("msi/WixUIBannerBmp.bmp", f"{MSI}/Resources/WixUIBannerBmp.bmp", "MSI banner art, 493x58"),
     ("msi/WixUIDialogBmp.bmp", f"{MSI}/Resources/WixUIDialogBmp.bmp", "MSI dialog art, 493x312"),
@@ -4953,6 +4972,7 @@ def _patch(text, old, new):
 # Anchors that must be in their file exactly once (review L5): a second copy would put a trust
 # hook in twice, or somewhere the checks don't look. A count over one is a moved target.
 ONCE = {
+    "a headless tunnel reaches the Target's own localhost only (1.9.0)",
     "--headless <verb> runs before anything else starts (1.9.0)",
     "a headless login says so (1.9.0)",
     "a headless login is refused while Headless access is off (1.9.0)",

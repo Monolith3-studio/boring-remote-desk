@@ -9,6 +9,8 @@ use std::{
 
 use base::message_proto::*;
 
+pub mod tunnel;
+
 /// Why this login can't be a headless session here, or None to carry on with the usual login.
 pub fn refusal(lr: &LoginRequest) -> Option<&'static str> {
     if lr.boring_headless && !super::enabled() {
