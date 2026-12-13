@@ -209,6 +209,7 @@ fn start(controller: String, run: HeadlessRun, send: impl FnMut(Arc<Message>) + 
     };
     std::thread::spawn(move || {
         let _on = on;
+        super::record::exec_started(&controller, &run.argv);
         let watch = Watch { stop, stops };
         let (exit, ended) = execute_as_user(logged_in_user(), &run.argv, timeout(&run), feed, watch, &send);
         super::record::exec_ended(&controller, &run.argv, &exit, ended.stopped());

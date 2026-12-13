@@ -34,11 +34,6 @@ pub const ALL: i32 = -1;
 
 const ON_MAC: bool = cfg!(target_os = "macos");
 
-/// The Command log's entry for one get or put (ticket 03).
-pub fn log_move(controller: &str, verb: &str, path: &str, bytes: u64, result: &str) {
-    super::record::write(controller, verb, path, &format!("{result}, {bytes} bytes"));
-}
-
 /// `~` or `~/...` is `home`: the Target's logged-in user's.
 pub fn resolve(path: &str, home: &Path) -> PathBuf {
     if path == "~" {
@@ -407,10 +402,15 @@ impl Worker {
             match fa.union {
                 Some(file_action::Union::ReadDir(rd)) => {
                     let path = resolve(&rd.path, &self.home);
-                    (self.send)(match stat(&path) {
-                        Ok(entries) => fs::new_dir(STAT, shown(&path), entries),
-                        Err(err) => fs::new_error(STAT, explain(&shown(&path), &err, ON_MAC), -1),
-                    });
+                    let (answer, said) = match stat(&path) {
+                        Ok(entries) => (format!("ok, {} entries", entries.len()), fs::new_dir(STAT, shown(&path), entries)),
+                        Err(err) => {
+                            let why = explain(&shown(&path), &err, ON_MAC);
+                            (format!("failed: {why}"), fs::new_error(STAT, why, -1))
+                        }
+                    };
+                    (self.send)(said);
+                    self.log("list", &path, answer);
                 }
                 Some(file_action::Union::Send(s)) => self.get(s.id, &s.path),
                 Some(file_action::Union::Receive(r)) => self.put(r),
@@ -499,7 +499,7 @@ impl Worker {
         }
     }
 
-    fn finish(&mut self, verb: &str, id: i32, root: &Path, bytes: u64, result: Result<(), String>) {
+    fn finish(&mut self, verb: &'static str, id: i32, root: &Path, bytes: u64, result: Result<(), String>) {
         let said = match result {
             Ok(()) => "ok".to_owned(),
             Err(why) => {
@@ -507,13 +507,17 @@ impl Worker {
                 format!("failed: {why}")
             }
         };
-        #[cfg(not(windows))]
-        log_move(&self.controller, verb, &shown(root), bytes, &said);
+        self.log(verb, root, format!("{said}, {bytes} bytes"));
+    }
+
+    /// The Command log's line for one move or listing (ticket 03).
+    fn log(&self, verb: &'static str, path: &Path, result: String) {
+        let (controller, path) = (self.controller.clone(), shown(path));
+        let write = move || super::record::write(&controller, verb, &path, &result);
         // As the server itself: a Windows move's thread is the user, who can't write the log.
         #[cfg(windows)]
-        {
-            let (controller, verb, path) = (self.controller.clone(), verb.to_owned(), shown(root));
-            super::target::as_user::as_server(move || log_move(&controller, &verb, &path, bytes, &said));
-        }
+        super::target::as_user::as_server(write);
+        #[cfg(not(windows))]
+        write();
     }
 }

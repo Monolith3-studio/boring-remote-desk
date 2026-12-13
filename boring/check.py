@@ -3133,7 +3133,7 @@ def headless_windows_wrapper_check(c):
 def headless_tunnel_checks(c):
     """1.9.0 (ADR 0006, ticket 04): a headless tunnel is checked against localhost before the password."""
     conn = c.read("src/server/connection.rs")
-    guard = conn.find("crate::headless::target::tunnel::refusal(lr.boring_headless, &lr.my_id, &pf)")
+    guard = conn.find("crate::headless::target::tunnel::refusal(lr.boring_headless, &pf)")
     c.fact("a headless tunnel reaches only the Target's localhost, checked before the password (1.9.0)",
            0 <= guard < conn.find("self.validate_password(")
            and "pub const LOCAL_ONLY" in c.read("src/headless/target/tunnel.rs"))
@@ -3157,8 +3157,7 @@ def headless_quiet_checks(c):
     needles = [
         (conn, "crate::headless::record::refused(&self.lr, &err.to_string());"),
         (c.read("src/headless/target.rs"), "super::record::exec_ended(&controller, &run.argv, &exit,"),
-        (c.read("src/headless/target/tunnel.rs"), "crate::headless::record::write(controller, \"tunnel\""),
-        (c.read("src/headless/files.rs"), "super::record::write(controller, verb, path"),
+        (c.read("src/headless/files.rs"), "super::record::write(&controller, verb, &path, &result)"),
     ]
     missing = [n for text, n in needles if n not in text]
     watch = "let _headless = crate::headless::record::SwitchWatch::new();"

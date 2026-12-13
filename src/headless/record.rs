@@ -1,10 +1,15 @@
 //! What goes into the Command log, and when (1.9.0, ticket 03). The Target's hooks call these: the
-//! rebrand patches HEADLESS_LOG_* in connection.rs and ipc.rs, a run's own thread (target.rs),
-//! `tunnel::record_refused_tunnel` and `files::log_move`. A line that can't be written goes to the app log instead; a session never
-//! fails over its log line.
+//! rebrand patches HEADLESS_LOG_* in connection.rs and ipc.rs, a run's own thread (target.rs) and a
+//! session's file thread (files.rs). A line that can't be written goes to the app log instead; a
+//! session never fails over its log line.
+
+use std::{
+    sync::{Mutex, PoisonError},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use base::message_proto::*;
-use hbb_common::log;
+use hbb_common::throttled_log;
 
 use super::command_log;
 
@@ -19,30 +24,85 @@ pub fn controller(lr: &LoginRequest) -> String {
 
 pub fn write(controller: &str, verb: &str, what: &str, result: &str) {
     if let Err(err) = command_log::append(controller, verb, what, result) {
-        log::warn!("Command log not written ({controller} {verb} {what}: {result}): {err}");
+        throttled_log!(Duration::from_secs(60), warn, "Command log not written ({verb} {what}): {err}");
     }
 }
 
-/// A headless login refused with `why` (Headless access off, a wrong password, a lockout...). A
-/// screen session's refusals are not headless ones and are not logged here.
+/// A headless login refused with `why`. Refused before its password checked out (a wrong password,
+/// a lockout, a tunnel aimed off this Target), its name and ID are only what it claims and another
+/// costs nothing to send: those lines say so and are capped (see [`claimed`]). The refusals asked
+/// after the password (target::refusal) are the Controller's own. A screen session's refusals are
+/// not headless ones and are not logged here.
 pub fn refused(lr: &LoginRequest, why: &str) {
-    // A tunnel aimed off this Target is logged where it's caught, with the address it asked for.
-    if !lr.boring_headless || why == super::target::tunnel::LOCAL_ONLY {
+    if !lr.boring_headless {
         return;
     }
     let (verb, what) = match &lr.union {
         Some(login_request::Union::PortForward(pf)) => ("tunnel", format!("{}:{}", pf.host, pf.port)),
         _ => ("login", String::new()),
     };
-    write(&controller(lr), verb, &what, &format!("refused: {why}"));
+    let result = format!("refused: {why}");
+    if [super::OFF_ERROR, super::NO_USER_ERROR, super::KIND_ERROR].contains(&why) {
+        write(&controller(lr), verb, &what, &result);
+    } else {
+        claimed(lr, verb, &what, &result);
+    }
 }
 
-/// A headless session's login went through. Only a tunnel has nothing else to log (exec and the
-/// moves are logged when they end), so only a tunnel's opening is written.
+/// Lines a login that hasn't proved itself may write per minute.
+const CLAIMED_PER_MINUTE: u32 = 5;
+
+/// This minute's claimed lines, and how many were left out since the last one written.
+struct Claimed {
+    minute: u64,
+    written: u32,
+    left_out: u64,
+}
+
+static CLAIMED: Mutex<Claimed> = Mutex::new(Claimed {
+    minute: 0,
+    written: 0,
+    left_out: 0,
+});
+
+/// A line for a login that hasn't proved itself: its Controller marked `[claimed]`, at most
+/// [`CLAIMED_PER_MINUTE`] a minute; the next one written counts the ones left out.
+fn claimed(lr: &LoginRequest, verb: &str, what: &str, result: &str) {
+    let minute = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() / 60);
+    let left_out = {
+        let mut c = CLAIMED.lock().unwrap_or_else(PoisonError::into_inner);
+        if c.minute != minute {
+            (c.minute, c.written) = (minute, 0);
+        }
+        if c.written == CLAIMED_PER_MINUTE {
+            c.left_out += 1;
+            return;
+        }
+        c.written += 1;
+        std::mem::take(&mut c.left_out)
+    };
+    let result = match left_out {
+        0 => result.to_owned(),
+        n => format!("{result} ({n} more refused before this one not logged)"),
+    };
+    write(&format!("{} [claimed]", controller(lr)), verb, what, &result);
+}
+
+/// A headless session's login went through: a tunnel's opening, or a command and file session's
+/// start (its commands and moves are logged as they happen).
 pub fn opened(lr: &LoginRequest, tunnel_to: &str, authorized: bool) {
-    if authorized && matches!(lr.union, Some(login_request::Union::PortForward(_))) {
-        write(&controller(lr), "tunnel", tunnel_to, "opened");
+    if !authorized {
+        return;
     }
+    match lr.union {
+        Some(login_request::Union::PortForward(_)) => write(&controller(lr), "tunnel", tunnel_to, "opened"),
+        _ => write(&controller(lr), "login", "", "ok"),
+    }
+}
+
+/// A run is starting: a line now, so one that never ends is on record too.
+pub fn exec_started(controller: &str, argv: &[String]) {
+    write(controller, "exec", &command_line(argv), "started");
 }
 
 /// A run's line, written by its own thread as it ends (target.rs).

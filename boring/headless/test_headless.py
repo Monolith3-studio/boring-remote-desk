@@ -808,13 +808,28 @@ class GetPut(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         r = self.move("get", "~/not-logged.txt", str(self.here / "three.txt"))
         self.assertEqual(r.returncode, 1, r.stderr)
-        put, got, failed = wait_for_lines(self.target, since, 3)
+        lines = wait_for_lines(self.target, since, 8)
+        put, got, failed = [l for l in lines if l[2] in ("get", "put")]
         self.assertEqual([put[2], put[4]], ["put", "ok, 5 bytes"])
         self.assertEqual([got[2], got[4]], ["get", "ok, 5 bytes"])
         self.assertTrue(put[3].endswith("/logged.txt") and got[3] == put[3], (put, got))
         self.assertEqual(failed[2], "get")
         self.assertTrue(failed[3].endswith("/not-logged.txt"), failed)
         self.assertTrue(failed[4].startswith("failed: "), failed)
+
+    def test_a_listing_and_each_login_are_in_the_command_log_too(self):
+        """Story 38: every headless session, and what it read (review S6)."""
+        (self.there / "Listed").mkdir(exist_ok=True)
+        (self.there / "Listed/a.txt").write_text("a")
+        (self.here / "b.txt").write_text("b")
+        since = len(log_lines(self.target))
+        r = self.move("put", str(self.here / "b.txt"), "~/Listed")  # an existing folder: listed first
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = wait_for_lines(self.target, since, 4)
+        self.assertEqual([l[2:] for l in lines if l[2] == "login"], [["login", "-", "ok"]])
+        listed = [l for l in lines if l[2] == "list"]
+        self.assertTrue(listed[0][3].endswith("/Listed"), listed)
+        self.assertEqual(listed[0][4], "ok, 1 entries")
 
     def test_a_missing_remote_path_fails_naming_it(self):
         r = self.move("get", "~/not-there.txt", str(self.here / "x"))
@@ -930,19 +945,23 @@ class QuietAndLogged(unittest.TestCase):
         self.assertEqual(log_lines(self.target)[since:], [])  # not a headless session: not logged
         self.cm.seen.clear()
 
-    def test_each_exec_writes_one_line_with_time_controller_verb_command_exit_code(self):
+    def test_an_exec_writes_its_login_its_start_and_its_end(self):
+        """A line as it starts, so a command that never ends is still on record (review S6)."""
         since = len(log_lines(self.target))
         r = self.ctl.headless("exec", self.target.id, "--", "sh", "-c", "exit 3")
         self.assertEqual(r.returncode, 3, r.stderr)
-        [line] = wait_for_lines(self.target, since)
-        self.assertEqual(len(line), 5, line)
-        self.assertRegex(line[0], ISO_TIME)
-        self.assertRegex(line[1], r"\S.* \(\S+\)$")  # "<name> (<id>)"
-        self.assertEqual(line[2:], ["exec", "sh -c 'exit 3'", "exit 3"])
+        login, started, ended = wait_for_lines(self.target, since, 3)
+        self.assertEqual(len(ended), 5, ended)
+        self.assertRegex(ended[0], ISO_TIME)
+        self.assertRegex(ended[1], r"\S.* \(\S+\)$")  # "<name> (<id>)"
+        self.assertEqual([login[2:], started[2:], ended[2:]],
+                         [["login", "-", "ok"], ["exec", "sh -c 'exit 3'", "started"],
+                          ["exec", "sh -c 'exit 3'", "exit 3"]])
         time.sleep(1)
-        self.assertEqual(len(log_lines(self.target)), since + 1)  # one line, not one per message
+        self.assertEqual(len(log_lines(self.target)), since + 3)  # not one per message
 
-    def test_a_wrong_saved_password_is_refused_and_logged(self):
+    def test_a_wrong_saved_password_is_refused_and_logged_as_claimed(self):
+        """Before its password checks out, a login's name and ID are only what it says they are."""
         ctl = Controller()
         self.addCleanup(ctl.close)
         ctl.remember(self.target.id, "not-the-salt")
@@ -950,6 +969,7 @@ class QuietAndLogged(unittest.TestCase):
         r = ctl.headless("exec", self.target.id, "--", "echo", "hi")
         self.assertEqual(r.returncode, 126, r.stderr)
         [line] = wait_for_lines(self.target, since)
+        self.assertTrue(line[1].endswith(" [claimed]"), line)
         self.assertTrue(line[4].startswith("refused: "), line)
         self.assertIn("password", line[4].lower())
 
@@ -965,6 +985,35 @@ class QuietAndLogged(unittest.TestCase):
         self.assertEqual(on[2:], ["switch", "Headless access", "on"])
         time.sleep(1)
         self.assertEqual(len(log_lines(self.target)), since + 2)
+
+
+@unittest.skipUnless(sys.platform == "darwin", "Mac harness; Windows is ticket 08")
+class ClaimedLines(unittest.TestCase):
+    """Logins that never proved themselves cost nothing to send: their lines are capped per minute,
+    so a flood can't fill the Command log (review S6). Its own Target: the wrong passwords below
+    lock its password logins out."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.target = Target(headless=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.target.stop()
+
+    def test_a_burst_of_refused_logins_writes_five_lines_a_minute(self):
+        ctl = Controller()
+        self.addCleanup(ctl.close)
+        ctl.remember(self.target.id, "not-the-salt")
+        if time.time() % 60 > 40:
+            time.sleep(61 - time.time() % 60)  # the burst within one minute
+        for _ in range(7):
+            r = ctl.headless("exec", self.target.id, "--", "echo", "hi")
+            self.assertEqual(r.returncode, 126, r.stderr)
+        time.sleep(1)
+        lines = log_lines(self.target)
+        self.assertEqual(len(lines), 5, lines)
+        self.assertTrue(all(l[1].endswith(" [claimed]") for l in lines), lines)
 
 
 class CommandLogFile(unittest.TestCase):

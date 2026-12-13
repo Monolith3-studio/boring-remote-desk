@@ -4932,7 +4932,7 @@ HEADLESS_TUNNEL_LOCAL = (
     "                    // localhost only.\n"
     "                    #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
     "                    if let Some(why) =\n"
-    "                        crate::headless::target::tunnel::refusal(lr.boring_headless, &lr.my_id, &pf)\n"
+    "                        crate::headless::target::tunnel::refusal(lr.boring_headless, &pf)\n"
     "                    {\n"
     "                        self.send_login_error(why).await;\n"
     "                        sleep(1.).await;\n"

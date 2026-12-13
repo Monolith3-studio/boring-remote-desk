@@ -2,7 +2,8 @@
 //! session and per Headless access switch change. No screen shows it; a programmer reads it.
 //!
 //! A line is tab-separated: ISO time (UTC), Controller, verb, what (command, path, port), result.
-//! Tabs and line breaks inside a field become spaces, so a line is always one record of 5 fields.
+//! Tabs and line breaks inside a field become spaces, so a line is always one record of 5 fields;
+//! other control characters are written escaped.
 //! The file rotates at 5 MB, keeping 3 old files (`commands.log.1` newest .. `.3` oldest).
 //!
 //! Only the server's own user (and on Windows Administrators) can reach the folder, and nothing in
@@ -57,12 +58,21 @@ pub fn line(secs: u64, controller: &str, verb: &str, what: &str, result: &str) -
     format!("{}\t{}\n", iso_utc(secs), fields.join("\t"))
 }
 
+/// Tabs and line breaks become spaces; any other control character (a terminal escape) is written
+/// as `\u{1b}`, so reading the log never runs one.
 fn field(s: &str) -> String {
-    let s: String = s.chars().map(|c| if matches!(c, '\t' | '\n' | '\r') { ' ' } else { c }).collect();
-    if s.is_empty() {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\t' | '\n' | '\r' => out.push(' '),
+            c if c.is_control() => out.extend(c.escape_unicode()),
+            c => out.push(c),
+        }
+    }
+    if out.is_empty() {
         "-".to_owned()
     } else {
-        s
+        out
     }
 }
 
@@ -411,6 +421,13 @@ mod tests {
             "1970-01-01T00:00:00Z\tStudio (123456789)\texec\tsh -c 'a b c'\texit 3\n"
         );
         assert_eq!(line(0, "", "switch", "Headless access", "on").split('\t').nth(1), Some("-"));
+    }
+
+    #[test]
+    fn control_characters_are_written_escaped() {
+        // A command or a claimed name can carry terminal escapes; a reader's `cat` must not run them.
+        let said = line(0, "x\u{1b}]0;owned\u{7}", "exec", "echo \u{1b}[2J\u{9b}", "exit 0");
+        assert_eq!(said, "1970-01-01T00:00:00Z\tx\\u{1b}]0;owned\\u{7}\texec\techo \\u{1b}[2J\\u{9b}\texit 0\n");
     }
 
     #[test]
