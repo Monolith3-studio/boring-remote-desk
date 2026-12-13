@@ -404,7 +404,9 @@ class WindowsExec(WindowsCase):
 @unittest.skipUnless(sys.platform == "win32", "Windows build PC harness")
 class WindowsTunnel(WindowsCase):
     def tunnel(self, *args):
-        proc = self.ctl.start("tunnel", self.target.id, *args)
+        """`tunnel [--json] <target> args...`."""
+        json_flag = [a for a in args[:1] if a == "--json"]
+        proc = self.ctl.start("tunnel", *json_flag, self.target.id, *args[len(json_flag):])
         self.addCleanup(proc.communicate)
         self.addCleanup(lambda: proc.poll() is None and proc.kill())
         return proc
@@ -428,6 +430,13 @@ class WindowsTunnel(WindowsCase):
         web = self.web()
         proc = self.tunnel(str(web.port))
         self.assertEqual(fetch(int(first_line(proc))), WebServer.BODY)
+        self.assertEqual(stop(proc), 0)
+
+    def test_tunnel_json_prints_one_port_object_and_ctrl_break_ends_it(self):
+        web = self.web()
+        proc = self.tunnel("--json", str(web.port))
+        lport = json.loads(first_line(proc))["port"]
+        self.assertEqual(fetch(lport), WebServer.BODY)
         self.assertEqual(stop(proc), 0)
 
     def test_tunnel_to_another_host_is_refused_125_and_logged(self):
@@ -541,6 +550,19 @@ class WindowsGetPut(WindowsCase):
         self.assertEqual([got[2], got[3], got[4]], ["get", str(dest), "ok, 5 bytes"])
         self.assertEqual(failed[2], "get")
         self.assertTrue(failed[4].startswith("failed: "), failed)
+
+    def test_json_put_and_get_print_one_result_line(self):
+        data = os.urandom(300_000)
+        local, remote = str(self.here / "j.bin"), str(self.there / "json.bin")
+        pathlib.Path(local).write_bytes(data)
+        r = self.ctl.headless("put", "--json", self.target.id, local, remote, timeout=120)
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertEqual(json.loads(r.stdout), {"ok": True, "bytes": 300_000, "local": local, "remote": remote,
+                                                "error": None})
+        back = str(self.here / "back.bin")
+        r = self.ctl.headless("get", "--json", self.target.id, remote, back, timeout=120)
+        self.assertEqual((r.returncode, json.loads(r.stdout)["bytes"]), (0, 300_000), r.stdout)
+        self.assertEqual(pathlib.Path(back).read_bytes(), data)
 
     def test_a_missing_remote_path_fails_naming_it(self):
         r = self.move("get", "~/not-there-08.txt", str(self.here / "x"))

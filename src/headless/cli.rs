@@ -29,7 +29,22 @@ const USAGE: &str = "usage: boring-remote exec [--timeout <seconds>] [--json] <t
 /// `exec`'s own default, sent to the Target with every run (spec: 10 minutes).
 const DEFAULT_TIMEOUT_SECS: u32 = 600;
 
+/// Windows starts a main thread with 1 MB of stack, which a debug build's session futures outgrow
+/// (a tunnel overflowed it); a Mac's has 8 MB. There a verb runs on a thread with as much.
 pub fn main(args: &[String]) -> i32 {
+    #[cfg(windows)]
+    {
+        let args = args.to_vec();
+        return match std::thread::Builder::new().stack_size(8 << 20).spawn(move || run(&args)) {
+            Ok(verb) => verb.join().unwrap_or(1),
+            Err(err) => fail(Failure::new(EXIT_OFFLINE, format!("can't start: {err}"))),
+        };
+    }
+    #[cfg(not(windows))]
+    run(args)
+}
+
+fn run(args: &[String]) -> i32 {
     let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(rt) => rt,
         Err(err) => return fail(Failure::new(EXIT_OFFLINE, format!("can't start: {err}"))),
