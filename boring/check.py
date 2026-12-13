@@ -3066,7 +3066,7 @@ def headless_checks(c):
         ("src/client.rs", "pub boring_headless: bool,"),
         ("src/client.rs", "lr.boring_headless = self.boring_headless;"),
         ("src/server/connection.rs", "crate::headless::target::refusal(&self.lr)"),
-        ("src/server/connection.rs", "if let Some(message::Union::BoringHeadlessRun(run)) = &msg.union {"),
+        ("src/server/connection.rs", "if crate::headless::target::Session::wants(&self.lr, &msg) {"),
         ("src/server/connection.rs", "platform_additions.insert(crate::headless::PEER_FLAG.into(), json!(true));"),
     ]
     missing = [f"{rel}: {needle}" for rel, needle in hooks if needle not in c.read(rel)]
@@ -3084,27 +3084,24 @@ def headless_checks(c):
            str(headless_proto_lines()))
 
 
-def headless_exec_checks(c):
-    """1.9.0 ticket 02: a headless run knows its session, so the session's stdin reaches it. The
-    hook sits before the file-transfer scope check, which would otherwise reject both messages."""
+def headless_session_checks(c):
+    """1.9.0: a headless session's commands, their stdin and its file moves go to its Session from one
+    hook, ahead of the file-transfer scope check (which would refuse a run) and of the arm that hands
+    file messages to the connection manager (which would open a window); switching Headless access
+    off ends the sessions open then, on the connection's one-second timer."""
     conn = c.read("src/server/connection.rs")
-    needles = ["crate::headless::target::start(self.inner.id(), run.clone(), send);",
-               "crate::headless::target::input(self.inner.id(), input.clone());"]
-    at = [conn.find(n) for n in needles]
+    hook = conn.find("if crate::headless::target::Session::wants(&self.lr, &msg) {")
     scope = conn.find("if let Some(message) = self.authorized_scope_violation(&msg) {")
-    c.fact("a headless run gets its session's stdin, ahead of the scope check (1.9.0)",
-           all(0 <= i < scope for i in at), f"hooks at {at}, scope check at {scope}")
-
-
-def headless_files_check(c):
-    """1.9.0 get/put: a headless session's file messages stay in the server process, ahead of the
-    file-transfer arm that hands them to the connection manager (which would open a window)."""
-    conn = c.read("src/server/connection.rs")
-    hook = conn.find("crate::headless::files::Mover::wants(&msg)")
     cm_arm = conn.find("Some(message::Union::FileAction(fa)) => {")
-    c.fact("headless get/put never reaches the connection manager (1.9.0)",
-           0 <= hook < cm_arm and "boring_headless_files: crate::headless::files::Mover," in conn,
-           f"hook at {hook}, file-transfer arm at {cm_arm}")
+    c.fact("a headless session's commands and file moves stay in the server process (1.9.0)",
+           0 <= hook < scope and hook < cm_arm
+           and "boring_headless: crate::headless::target::Session," in conn,
+           f"hook at {hook}, scope check at {scope}, file-transfer arm at {cm_arm}")
+    timer = conn.find("_ = second_timer.tick() => {")
+    off = conn.find("if conn.lr.boring_headless && !crate::headless::enabled() {")
+    c.fact("switching Headless access off ends its open sessions (1.9.0)",
+           0 <= timer < off < conn.find("_ = test_delay_timer.tick() => {", timer),
+           f"timer at {timer}, check at {off}")
 
 
 def headless_wrapper_check(c):
@@ -3159,8 +3156,7 @@ def headless_quiet_checks(c):
            and returns_first("fn try_start_cm_ipc(&mut self) {", "self.start_cm_ipc_para.take()"))
     needles = [
         (conn, "crate::headless::record::refused(&self.lr, &err.to_string());"),
-        (conn, "crate::headless::record::exec_started(self.inner.id(), &self.lr, run);"),
-        (conn, "crate::headless::record::exec_finished(self.id, exit);"),
+        (c.read("src/headless/target.rs"), "super::record::exec_ended(&controller, &run.argv, &exit,"),
         (c.read("src/headless/target/tunnel.rs"), "crate::headless::record::write(controller, \"tunnel\""),
         (c.read("src/headless/files.rs"), "super::record::write(controller, verb, path"),
     ]
@@ -3405,8 +3401,7 @@ def run_checks(root):
     direct_first_checks(c)
 
     headless_checks(c)  # 1.9.0, ADR 0006
-    headless_exec_checks(c)  # 1.9.0 ticket 02
-    headless_files_check(c)  # 1.9.0 get/put (ticket 05)
+    headless_session_checks(c)  # 1.9.0 tickets 02, 05; review S7
     headless_wrapper_check(c)  # 1.9.0 ticket 10
     headless_windows_wrapper_check(c)  # 1.9.0 ticket 08
     headless_tunnel_checks(c)  # 1.9.0, ticket 04

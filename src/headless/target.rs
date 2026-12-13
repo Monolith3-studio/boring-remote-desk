@@ -1,11 +1,11 @@
-//! The Target side of a headless session: refuse the login while the switch is off, and run each
-//! command with plain pipes (no PTY) as the logged-in user, streaming its output back. A Mac's
-//! server already is that user; a Windows one acts as the console user (as_user.rs).
+//! The Target side of a headless session: who may log in ([`refusal`]), and the session itself
+//! ([`Session`]): one command at a time, run with plain pipes (no PTY) as the logged-in user and
+//! its output streamed back, plus the session's file moves (files.rs). A Mac's server already is
+//! that user; a Windows one acts as the console user (as_user.rs).
 
 use std::{
-    collections::HashMap,
     io::{Read, Write},
-    sync::{mpsc, Arc, Mutex},
+    sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError, Weak},
     time::Duration,
 };
 #[cfg(not(windows))]
@@ -43,44 +43,153 @@ fn refusal_of(kind: &Option<login_request::Union>, on: bool, someone: bool) -> O
     (!someone).then_some(super::NO_USER_ERROR)
 }
 
-/// Runs `run` on its own thread; every message for the Controller goes through `send`, the
-/// HeadlessExit last. `session` is the connection's id: its HeadlessInput reaches this run.
-pub fn start(session: i32, run: HeadlessRun, send: impl FnMut(Message) + Send + 'static) {
-    let send: Sink = Arc::new(Mutex::new(Box::new(send)));
-    let stdin = run.stdin.then(|| {
-        let (tx, rx) = mpsc::channel();
-        STDINS.lock().unwrap().insert(session, tx);
-        rx
-    });
-    std::thread::spawn(move || {
-        let exit = execute_as_user(logged_in_user(), &run.argv, timeout(&run), stdin, &send);
-        STDINS.lock().unwrap().remove(&session);
-        let mut msg = Message::new();
-        msg.set_boring_headless_exit(exit);
-        (send.lock().unwrap())(msg);
-    });
+/// One headless connection on the Target, a field of the connection fed by one hook (rebrand
+/// HEADLESS_SESSION). It ends with the connection (Ctrl-C on the Controller, a lost link, the
+/// switch turned off): a command still running is killed then, with everything it started.
+#[derive(Default)]
+pub struct Session {
+    run: Option<Running>,
+    files: super::files::Mover,
 }
 
-/// Ticket 01's entry, now behind [`start`] in connection.rs (rebrand HEADLESS_SESSION_MESSAGES).
-pub fn run(run: HeadlessRun, send: impl FnMut(Message) + Send + 'static) {
-    start(-1, run, send);
-}
+impl Session {
+    /// Whether `msg` is this session's to handle: a command, its stdin or a file move, on a
+    /// headless file-transfer login (a tunnel's login carries none of them).
+    pub fn wants(lr: &LoginRequest, msg: &Message) -> bool {
+        use message::Union;
+        lr.boring_headless
+            && matches!(lr.union, Some(login_request::Union::FileTransfer(_)))
+            && matches!(
+                msg.union,
+                Some(
+                    Union::BoringHeadlessRun(_)
+                        | Union::BoringHeadlessInput(_)
+                        | Union::FileAction(_)
+                        | Union::FileResponse(_)
+                )
+            )
+    }
 
-/// A chunk of the Controller's stdin for the run on `session`. Never blocks the connection: a
-/// writer thread feeds the command (see [`feed`]).
-pub fn input(session: i32, input: HeadlessInput) {
-    if let Some(tx) = STDINS.lock().unwrap().get(&session) {
-        tx.send(input).ok();
+    /// Takes a message [`Session::wants`]; `send` reaches the Controller.
+    pub fn take(&mut self, lr: &LoginRequest, msg: Message, mut send: impl FnMut(Arc<Message>) + Send + 'static) {
+        let controller = super::record::controller(lr);
+        match msg.union {
+            Some(message::Union::BoringHeadlessRun(run)) => {
+                if self.run.as_ref().is_some_and(Running::is_on) {
+                    let command = super::record::command_line(&run.argv);
+                    super::record::write(&controller, "exec", &command, &format!("refused: {BUSY}"));
+                    send(Arc::new(exit_message(HeadlessExit {
+                        refused: BUSY.to_owned(),
+                        ..Default::default()
+                    })));
+                } else {
+                    self.run = Some(start(controller, run, send));
+                }
+            }
+            Some(message::Union::BoringHeadlessInput(input)) => {
+                if let Some(run) = &self.run {
+                    run.input(input);
+                }
+            }
+            _ => self.files.take(msg, controller, move |m| send(Arc::new(m))),
+        }
     }
 }
 
-lazy_static::lazy_static! {
-    /// The stdin of each session's running command, by connection id.
-    static ref STDINS: Mutex<HashMap<i32, mpsc::Sender<HeadlessInput>>> = Default::default();
+/// The answer to a second command while one runs: a session's stdin has one command to go to.
+const BUSY: &str = "This session is already running a command.";
+
+/// A command [`start`] began. Dropping it (the session ended) kills it if it still runs.
+struct Running {
+    stop: mpsc::Sender<Stop>,
+    stdin: Option<mpsc::Sender<HeadlessInput>>,
+    /// Gone once the run's thread has ended.
+    on: Weak<()>,
+}
+
+impl Running {
+    fn is_on(&self) -> bool {
+        self.on.strong_count() > 0
+    }
+
+    /// A chunk of the Controller's stdin. Never blocks the connection: a writer thread feeds the
+    /// command (see [`feed`]).
+    fn input(&self, input: HeadlessInput) {
+        if let Some(stdin) = &self.stdin {
+            stdin.send(input).ok();
+        }
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.stop.send(Stop::SessionEnded).ok();
+    }
+}
+
+/// What a run's watchdog hears before its timeout.
+enum Stop {
+    /// The command and its output are done.
+    Finished,
+    /// The session is gone: kill it.
+    SessionEnded,
+}
+
+/// How a run ended, for its HeadlessExit and its Command log line.
+#[derive(Clone, Copy, PartialEq)]
+enum Ended {
+    Itself,
+    TimedOut,
+    SessionEnded,
+}
+
+/// Starts `run` on its own thread; every message for the Controller goes through `send`, its
+/// HeadlessExit last. Both ends of it go into the Command log.
+fn start(controller: String, run: HeadlessRun, send: impl FnMut(Arc<Message>) + Send + 'static) -> Running {
+    let send: Sink = Arc::new(Mutex::new(Box::new(send)));
+    let (stop, stops) = mpsc::channel();
+    let (stdin, feed) = match run.stdin {
+        true => {
+            let (tx, rx) = mpsc::channel();
+            (Some(tx), Some(rx))
+        }
+        false => (None, None),
+    };
+    let on = Arc::new(());
+    let running = Running {
+        stop: stop.clone(),
+        stdin,
+        on: Arc::downgrade(&on),
+    };
+    std::thread::spawn(move || {
+        let _on = on;
+        let watch = Watch { stop, stops };
+        let (exit, ended) = execute_as_user(logged_in_user(), &run.argv, timeout(&run), feed, watch, &send);
+        super::record::exec_ended(&controller, &run.argv, &exit, ended == Ended::SessionEnded);
+        lock(&send)(Arc::new(exit_message(exit)));
+    });
+    running
+}
+
+fn exit_message(exit: HeadlessExit) -> Message {
+    let mut msg = Message::new();
+    msg.set_boring_headless_exit(exit);
+    msg
+}
+
+/// A run's watchdog channel: the run thread says Finished on it, the session's [`Running`] says
+/// SessionEnded.
+struct Watch {
+    stop: mpsc::Sender<Stop>,
+    stops: mpsc::Receiver<Stop>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Where a run's messages go: the stdout and stderr pumps and the exit share it.
-type Sink = Arc<Mutex<Box<dyn FnMut(Message) + Send>>>;
+type Sink = Arc<Mutex<Box<dyn FnMut(Arc<Message>) + Send>>>;
 
 /// How long a run may take before it is killed: the Controller's, or [`DEFAULT_TIMEOUT`].
 fn timeout(run: &HeadlessRun) -> Duration {
@@ -91,7 +200,7 @@ fn timeout(run: &HeadlessRun) -> Duration {
 }
 
 /// The spec's 10 minutes, for a Controller that sends none.
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(super::DEFAULT_TIMEOUT_SECS as u64);
 
 /// The user this Mac's `--server` runs as: the logged-in one.
 #[cfg(not(windows))]
@@ -112,15 +221,17 @@ fn execute_as_user(
     argv: &[String],
     limit: Duration,
     stdin: Option<mpsc::Receiver<HeadlessInput>>,
+    watch: Watch,
     send: &Sink,
-) -> HeadlessExit {
+) -> (HeadlessExit, Ended) {
     let Some(user) = user else {
-        return HeadlessExit {
+        let exit = HeadlessExit {
             refused: super::NO_USER_ERROR.to_owned(),
             ..Default::default()
         };
+        return (exit, Ended::Itself);
     };
-    execute(&user, argv, limit, stdin, send)
+    execute(&user, argv, limit, stdin, watch, send)
 }
 
 #[cfg_attr(not(windows), allow(unused_variables))]
@@ -129,13 +240,15 @@ fn execute(
     argv: &[String],
     limit: Duration,
     stdin: Option<mpsc::Receiver<HeadlessInput>>,
+    watch: Watch,
     send: &Sink,
-) -> HeadlessExit {
+) -> (HeadlessExit, Ended) {
     let Some((program, args)) = argv.split_first() else {
-        return HeadlessExit {
+        let exit = HeadlessExit {
             refused: "No command given.".to_owned(),
             ..Default::default()
         };
+        return (exit, Ended::Itself);
     };
     #[cfg(not(windows))]
     let spawned = {
@@ -157,10 +270,11 @@ fn execute(
         Err(err) => {
             output(send, true, format!("{program}: {err}\n").into_bytes());
             // What a shell answers for a command it can't run.
-            return HeadlessExit {
+            let exit = HeadlessExit {
                 code: 127,
                 ..Default::default()
             };
+            return (exit, Ended::Itself);
         }
     };
     if let (Some(to), Some(from)) = (child.stdin.take(), stdin) {
@@ -172,7 +286,6 @@ fn execute(
     ];
     // The deadline covers the pumps too: a background child can hold stdout open after the
     // command itself has exited.
-    let (done, finished) = mpsc::channel::<()>();
     #[cfg(not(windows))]
     let kill = {
         let pid = child.id();
@@ -180,23 +293,26 @@ fn execute(
     };
     #[cfg(windows)]
     let kill = child.killer();
+    let Watch { stop, stops } = watch;
     let watchdog = std::thread::spawn(move || {
-        let timed_out = finished.recv_timeout(limit) == Err(mpsc::RecvTimeoutError::Timeout);
-        if timed_out {
-            kill();
-        }
-        timed_out
+        let ended = match stops.recv_timeout(limit) {
+            Ok(Stop::Finished) | Err(mpsc::RecvTimeoutError::Disconnected) => return Ended::Itself,
+            Ok(Stop::SessionEnded) => Ended::SessionEnded,
+            Err(mpsc::RecvTimeoutError::Timeout) => Ended::TimedOut,
+        };
+        kill();
+        ended
     });
     let status = child.wait();
     for p in pumps.into_iter().flatten() {
         p.join().ok();
     }
-    done.send(()).ok();
-    let timed_out = watchdog.join().unwrap_or(false);
-    match status {
-        Ok(_) if timed_out => HeadlessExit {
+    stop.send(Stop::Finished).ok();
+    let ended = watchdog.join().unwrap_or(Ended::Itself);
+    let exit = match status {
+        Ok(_) if ended == Ended::TimedOut => HeadlessExit {
             code: super::EXIT_TIMEOUT,
-            timed_out,
+            timed_out: true,
             ..Default::default()
         },
         Ok(status) => HeadlessExit {
@@ -207,7 +323,8 @@ fn execute(
             refused: format!("Lost the command: {err}"),
             ..Default::default()
         },
-    }
+    };
+    (exit, ended)
 }
 
 /// Writes the Controller's stdin into the command until eof, then closes it. A command that
@@ -241,7 +358,7 @@ fn output(send: &Sink, stderr: bool, data: Vec<u8>) {
         data: data.into(),
         ..Default::default()
     });
-    (send.lock().unwrap())(msg);
+    lock(send)(Arc::new(msg));
 }
 
 /// Kills the command and everything it started: its process group on a Mac (Windows: its Job,
@@ -272,6 +389,11 @@ mod tests {
 
     fn no_output() -> Sink {
         Arc::new(Mutex::new(Box::new(|_| {})))
+    }
+
+    fn watch() -> Watch {
+        let (stop, stops) = mpsc::channel();
+        Watch { stop, stops }
     }
 
     fn touch(path: &std::path::Path) -> Vec<String> {
@@ -313,7 +435,7 @@ mod tests {
     fn nobody_logged_in_is_refused_with_a_planned_reboot_and_never_runs() {
         let dir = tempfile_dir();
         let marker = dir.join("ran");
-        let exit = execute_as_user(None, &touch(&marker), DEFAULT_TIMEOUT, None, &no_output());
+        let (exit, _) = execute_as_user(None, &touch(&marker), DEFAULT_TIMEOUT, None, watch(), &no_output());
         assert!(exit.refused.contains("planned reboot"), "{}", exit.refused);
         assert!(!marker.exists(), "the command ran with nobody logged in");
         std::fs::remove_dir_all(dir).ok();
@@ -323,7 +445,7 @@ mod tests {
     fn a_logged_in_user_runs_the_command() {
         let dir = tempfile_dir();
         let marker = dir.join("ran");
-        let exit = execute_as_user(Some(this_user()), &touch(&marker), DEFAULT_TIMEOUT, None, &no_output());
+        let (exit, _) = execute_as_user(Some(this_user()), &touch(&marker), DEFAULT_TIMEOUT, None, watch(), &no_output());
         assert_eq!((exit.refused.as_str(), exit.code), ("", 0));
         assert!(marker.exists());
         std::fs::remove_dir_all(dir).ok();

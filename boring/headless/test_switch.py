@@ -15,7 +15,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_headless as h  # noqa: E402
-from test_headless import Controller, Target, lan_address  # noqa: E402
+from test_headless import Controller, Target, gone, lan_address, running  # noqa: E402
 
 
 def ipc_path():
@@ -123,6 +123,24 @@ class SwitchTest(unittest.TestCase):
             session.communicate(timeout=20)
         r = self.exec_echo()
         self.assertEqual(r.returncode, 125, r.stderr)
+
+    def test_switching_it_off_ends_open_sessions_and_their_commands(self):
+        """Off means off now, not after the sessions already open end on their own (review S7)."""
+        flip(True)
+        marker = "42.%d" % (os.getpid() % 10000)
+        session = self.ctl.popen("exec", self.target.id, "--", "sh", "-c", "sleep $0", marker)
+        # The Controller's own command line holds the marker, never "sleep <marker>".
+        self.addCleanup(lambda: subprocess.run(["pkill", "-f", f"sleep {marker}"]))
+        try:
+            self.assertTrue(running(f"sleep {marker}"), "the command never started")
+            flip(False)
+            _, err = session.communicate(timeout=10)
+        finally:
+            session.kill()
+            session.communicate()
+        self.assertEqual(session.returncode, 125, err)
+        self.assertIn("Headless access is off", err)
+        self.assertTrue(gone(f"sleep {marker}"), "the command outlived the switch")
 
     def test_on_lets_exec_in_off_refuses_and_on_survives_a_restart(self):
         r = self.exec_echo()

@@ -215,6 +215,26 @@ def stop(proc):
         raise
 
 
+def running(marker, timeout=10):
+    """Wait until a process whose command line holds `marker` runs on this Mac (the Target); True if it does."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if subprocess.run(["pgrep", "-f", marker], capture_output=True).stdout:
+            return True
+        time.sleep(0.2)
+    return False
+
+
+def gone(marker, timeout=10):
+    """Wait until no process holds `marker`; True once none does."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if not subprocess.run(["pgrep", "-f", marker], capture_output=True).stdout:
+            return True
+        time.sleep(0.2)
+    return False
+
+
 def command_log(target):
     """The Target's Command log (ticket 03): ~/Library/Logs/BoringRemote/commands.log of the user its
     server runs as, so under the test Target's temp HOME."""
@@ -499,6 +519,19 @@ class HeadlessOn(unittest.TestCase):
         time.sleep(0.5)
         left = subprocess.run(["pgrep", "-f", f"sleep {marker}"], capture_output=True, text=True)
         self.assertEqual(left.stdout, "", "the command is still running on the Target")
+
+    def test_a_controller_that_goes_away_stops_its_command_on_the_target(self):
+        """Ctrl-C, a killed script, a dropped link: the session ends, and so does its command."""
+        marker = "41.%d" % (os.getpid() % 10000)
+        p = self.ctl.popen("exec", self.target.id, "--", "sh", "-c", "sleep $0", marker)
+        # The Controller's own command line holds the marker, never "sleep <marker>".
+        self.addCleanup(lambda: subprocess.run(["pkill", "-f", f"sleep {marker}"]))
+        try:
+            self.assertTrue(running(f"sleep {marker}"), "the command never started")
+        finally:
+            p.kill()
+            p.communicate()
+        self.assertTrue(gone(f"sleep {marker}"), "the command outlived its Controller")
 
     def test_no_saved_password_is_refused_126_with_how_to_save_one(self):
         ctl = Controller()

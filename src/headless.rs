@@ -35,6 +35,9 @@ pub const KIND_ERROR: &str = "Headless access runs commands, moves files and ope
 pub const NO_USER_ERROR: &str = "Nobody is logged in on this Target, so there is no user to run the command as. \
      Log a user in (a planned reboot with automatic login does it), then try again.";
 
+/// `exec`'s timeout when none is given (spec: 10 minutes).
+pub const DEFAULT_TIMEOUT_SECS: u32 = 600;
+
 /// Exit codes the CLI reserves; anything else from `exec` is the command's own.
 pub const EXIT_TIMEOUT: i32 = 124;
 pub const EXIT_REFUSED: i32 = 125;

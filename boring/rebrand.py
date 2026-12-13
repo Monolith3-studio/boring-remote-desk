@@ -4788,19 +4788,6 @@ HEADLESS_ADMIT = (
     "            sleep(1.).await;\n"
     "            return false;\n"
     "        }\n")
-_SCOPE_CHECK = ("            if let Some(message) = self.authorized_scope_violation(&msg) {\n"
-                "                return self.handle_authorized_scope_violation(message).await;\n"
-                "            }\n")
-HEADLESS_ON_MESSAGE = (
-    "            // boring-remote (1.9.0, ADR 0006): a headless session's run-command messages.\n"
-    "            #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
-    "            if self.lr.boring_headless {\n"
-    "                if let Some(message::Union::BoringHeadlessRun(run)) = &msg.union {\n"
-    "                    let mut inner = self.inner.clone();\n"
-    "                    crate::headless::target::run(run.clone(), move |m| inner.send(Arc::new(m)));\n"
-    "                    return true;\n"
-    "                }\n"
-    "            }\n")
 _ADDITIONS_DONE = ("        #[cfg(any(target_os = \"linux\", target_os = \"windows\", target_os = \"macos\"))]\n"
                    "        if !platform_additions.is_empty() {\n")
 HEADLESS_PEER_FLAG = (
@@ -4820,64 +4807,54 @@ PATCHES += HEADLESS_PROTO + [
     ("src/client.rs", _LOGIN_BUILT, HEADLESS_LR + _LOGIN_BUILT, "a headless login says so (1.9.0)"),
     ("src/server/connection.rs", T04_ALWAYS_ASK_GATE, T04_ALWAYS_ASK_GATE + HEADLESS_ADMIT,
      "a headless login is refused where every login is let in (1.9.0)"),
-    ("src/server/connection.rs", _SCOPE_CHECK, HEADLESS_ON_MESSAGE + _SCOPE_CHECK,
-     "a headless session runs commands (1.9.0)"),
     ("src/server/connection.rs", _ADDITIONS_DONE, HEADLESS_PEER_FLAG + _ADDITIONS_DONE,
      "a headless session's PeerInfo says the Target serves it (1.9.0)"),
 ]
 
-# Ticket 02: a run knows its session (the connection's id), so the session's HeadlessInput (piped
-# stdin) reaches that run. Inserted just above ticket 01's hook, which then never sees a run.
-_HEADLESS_HOOK_TOP = "            // boring-remote (1.9.0, ADR 0006): a headless session's run-command messages.\n"
-HEADLESS_SESSION_MESSAGES = (
-    "            // boring-remote (1.9.0, ADR 0006): a headless run and its stdin, by session.\n"
-    "            #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
-    "            if self.lr.boring_headless {\n"
-    "                match &msg.union {\n"
-    "                    Some(message::Union::BoringHeadlessRun(run)) => {\n"
-    "                        let mut inner = self.inner.clone();\n"
-    "                        let send = move |m| inner.send(Arc::new(m));\n"
-    "                        crate::headless::target::start(self.inner.id(), run.clone(), send);\n"
-    "                        return true;\n"
-    "                    }\n"
-    "                    Some(message::Union::BoringHeadlessInput(input)) => {\n"
-    "                        crate::headless::target::input(self.inner.id(), input.clone());\n"
-    "                        return true;\n"
-    "                    }\n"
-    "                    _ => {}\n"
-    "                }\n"
-    "            }\n")
-PATCHES += [
-    ("src/server/connection.rs", _HEADLESS_HOOK_TOP, HEADLESS_SESSION_MESSAGES + _HEADLESS_HOOK_TOP,
-     "a headless run gets its session's stdin (1.9.0)"),
-]
-
-# get/put (ticket 05): a headless session's file messages go to src/headless/files.rs in the server
-# process, never the connection manager (a headless session has none). After the scope check, so a
-# file transfer's own scope still applies; beside ticket 01's hook, not between its lines.
+# A headless session on the Target (src/headless/target.rs Session, a field of the connection): its
+# commands, their stdin and its file moves (get/put) go there from one hook, in the server process
+# and never the connection manager (a headless session has none). Ahead of the scope check, which
+# would refuse a run on a file-transfer session; a file move is in that session's scope anyway.
+# Dropped with the connection, it kills a command still running.
 _FIELD_READ_DIR = "    delayed_read_dir: Option<(String, bool)>,\n"
 _INIT_READ_DIR = "            delayed_read_dir: None,\n"
-_AFTER_SCOPE = _SCOPE_CHECK + "        }\n        // After handling CloseReason messages, proceed to process other message types\n"
-HEADLESS_FILES_FIELD = ("    #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
-                        "    boring_headless_files: crate::headless::files::Mover, // boring-remote (1.9.0)\n")
-HEADLESS_FILES_INIT = ("            #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
-                       "            boring_headless_files: Default::default(),\n")
-HEADLESS_FILES_HOOK = (
-    "            // boring-remote (1.9.0, ADR 0006): a headless session's get/put, here: no CM.\n"
+HEADLESS_SESSION_FIELD = ("    #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+                          "    boring_headless: crate::headless::target::Session, // boring-remote (1.9.0)\n")
+HEADLESS_SESSION_INIT = ("            #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+                         "            boring_headless: Default::default(),\n")
+_AUTHED_TOP = ("        if self.authorized {\n"
+               "            if matches!(msg.union.as_ref(), Some(message::Union::LoginRequest(_))) {\n"
+               "                return true;\n"
+               "            }\n")
+HEADLESS_SESSION = (
+    "            // boring-remote (1.9.0, ADR 0006): a headless session's commands and file moves.\n"
     "            #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
-    "            if self.lr.boring_headless && crate::headless::files::Mover::wants(&msg) {\n"
+    "            if crate::headless::target::Session::wants(&self.lr, &msg) {\n"
     "                let mut inner = self.inner.clone();\n"
-    "                let controller = format!(\"{} ({})\", self.lr.my_name, self.lr.my_id);\n"
-    "                self.boring_headless_files.take(msg, controller, move |m| inner.send(Arc::new(m)));\n"
+    "                self.boring_headless.take(&self.lr, msg, move |m| inner.send(m));\n"
     "                return true;\n"
     "            }\n")
+# Switching Headless access off ends the headless sessions already open, on the connection's own
+# one-second timer (beside t04's always-ask check there), not when they end on their own.
+_PORTABLE_CHECK = ("                    #[cfg(windows)]\n"
+                   "                    conn.portable_check();\n")
+HEADLESS_OFF_ENDS = (
+    "                    // boring-remote (1.9.0, ADR 0006): Headless access switched off ends its sessions.\n"
+    "                    #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+    "                    if conn.lr.boring_headless && !crate::headless::enabled() {\n"
+    "                        conn.send_close_reason_no_retry(crate::headless::OFF_ERROR).await;\n"
+    "                        conn.on_close(\"Headless access off\", true).await;\n"
+    "                        break;\n"
+    "                    }\n")
 PATCHES += [
-    ("src/server/connection.rs", _FIELD_READ_DIR, _FIELD_READ_DIR + HEADLESS_FILES_FIELD,
-     "a headless session holds its own get/put (1.9.0)"),
-    ("src/server/connection.rs", _INIT_READ_DIR, _INIT_READ_DIR + HEADLESS_FILES_INIT,
-     "a headless session starts with no get/put (1.9.0)"),
-    ("src/server/connection.rs", _AFTER_SCOPE, _SCOPE_CHECK + HEADLESS_FILES_HOOK + _AFTER_SCOPE[len(_SCOPE_CHECK):],
-     "a headless session's get/put skips the connection manager (1.9.0)"),
+    ("src/server/connection.rs", _FIELD_READ_DIR, _FIELD_READ_DIR + HEADLESS_SESSION_FIELD,
+     "a headless session holds its commands and file moves (1.9.0)"),
+    ("src/server/connection.rs", _INIT_READ_DIR, _INIT_READ_DIR + HEADLESS_SESSION_INIT,
+     "a headless session starts with nothing running (1.9.0)"),
+    ("src/server/connection.rs", _AUTHED_TOP, _AUTHED_TOP + HEADLESS_SESSION,
+     "a headless session's commands and file moves skip the connection manager (1.9.0)"),
+    ("src/server/connection.rs", _PORTABLE_CHECK, HEADLESS_OFF_ENDS + _PORTABLE_CHECK,
+     "Headless access switched off ends its open sessions (1.9.0)"),
 ]
 
 # The boring-remote command (ticket 10): on a Mac, every start of the window or the --server agent
@@ -4993,24 +4970,6 @@ HEADLESS_LOG_REFUSED = (
     "        // boring-remote (1.9.0, ADR 0006): a refused headless login goes into the Command log.\n"
     "        #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
     "        crate::headless::record::refused(&self.lr, &err.to_string());\n")
-_AUTHED_TOP = ("        if self.authorized {\n"
-               "            if matches!(msg.union.as_ref(), Some(message::Union::LoginRequest(_))) {\n"
-               "                return true;\n"
-               "            }\n")
-HEADLESS_LOG_RUN = (
-    "            // boring-remote (1.9.0, ADR 0006): a headless run is logged when its exit goes out.\n"
-    "            #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
-    "            if let (true, Some(message::Union::BoringHeadlessRun(run))) = (self.lr.boring_headless, &msg.union) {\n"
-    "                crate::headless::record::exec_started(self.inner.id(), &self.lr, run);\n"
-    "            }\n")
-_INNER_SEND = ("    fn send(&mut self, msg: Arc<Message>) {\n"
-               "        // Send SwitchDisplay on the same channel as VideoFrame to avoid send order problems.\n")
-HEADLESS_LOG_EXIT = (
-    "        // boring-remote (1.9.0, ADR 0006): a headless run's exit: its Command log line.\n"
-    "        #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
-    "        if let Some(message::Union::BoringHeadlessExit(exit)) = &msg.union {\n"
-    "            crate::headless::record::exec_finished(self.id, exit);\n"
-    "        }\n")
 _OPTIONS_SET = ("            Some(value) => {\n"
                 "                let _chk = CheckIfRestart::new();\n")
 HEADLESS_LOG_SWITCH = (
@@ -5030,10 +4989,6 @@ PATCHES += [
      "a headless session starts no connection manager (1.9.0)"),
     ("src/server/connection.rs", _LOGIN_ERROR_SET, _LOGIN_ERROR_SET + HEADLESS_LOG_REFUSED,
      "a refused headless login is in the Command log (1.9.0)"),
-    ("src/server/connection.rs", _AUTHED_TOP, _AUTHED_TOP + HEADLESS_LOG_RUN,
-     "a headless run is in the Command log (1.9.0)"),
-    ("src/server/connection.rs", _INNER_SEND, _INNER_SEND + HEADLESS_LOG_EXIT,
-     "a headless run's exit writes its Command log line (1.9.0)"),
     ("src/ipc.rs", _OPTIONS_SET, _OPTIONS_SET + HEADLESS_LOG_SWITCH,
      "Headless access on/off from Settings is in the Command log (1.9.0)"),
     ("src/ipc.rs", _SYNC_SET, _SYNC_SET + HEADLESS_LOG_SWITCH_SYNC,
@@ -5144,20 +5099,17 @@ ONCE = {
     "--headless <verb> runs before anything else starts (1.9.0)",
     "a headless login says so (1.9.0)",
     "a headless login is refused where every login is let in (1.9.0)",
-    "a headless session runs commands (1.9.0)",
     "a headless session's PeerInfo says the Target serves it (1.9.0)",
     "the window and the agent write the boring-remote command (1.9.0)",
     "the Windows build puts boring-remote.cmd beside the exe (1.9.0)",
     "the MSI puts the install folder on PATH (1.9.0)",
-    "a headless run gets its session's stdin (1.9.0)",
-    "a headless session holds its own get/put (1.9.0)",
-    "a headless session starts with no get/put (1.9.0)",
-    "a headless session's get/put skips the connection manager (1.9.0)",
+    "a headless session holds its commands and file moves (1.9.0)",
+    "a headless session starts with nothing running (1.9.0)",
+    "a headless session's commands and file moves skip the connection manager (1.9.0)",
+    "Headless access switched off ends its open sessions (1.9.0)",
     "a headless session asks for no connection-manager window (1.9.0)",
     "a headless session starts no connection manager (1.9.0)",
     "a refused headless login is in the Command log (1.9.0)",
-    "a headless run is in the Command log (1.9.0)",
-    "a headless run's exit writes its Command log line (1.9.0)",
     "Headless access on/off from Settings is in the Command log (1.9.0)",
     "Headless access on/off from a config sync is in the Command log (1.9.0)",
     "Security > Advanced > Headless access switch (1.9.0)",

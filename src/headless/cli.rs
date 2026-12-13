@@ -26,9 +26,6 @@ mod tunnel;
 
 const USAGE: &str = "usage: boring-remote exec [--timeout <seconds>] [--json] <target> -- <command> [args...]";
 
-/// `exec`'s own default, sent to the Target with every run (spec: 10 minutes).
-const DEFAULT_TIMEOUT_SECS: u32 = 600;
-
 /// Windows starts a main thread with 1 MB of stack, which a debug build's session futures outgrow
 /// (a tunnel overflowed it); a Mac's has 8 MB. There a verb runs on a thread with as much.
 pub fn main(args: &[String]) -> i32 {
@@ -127,7 +124,7 @@ fn exec_args(args: &[String]) -> Option<Exec> {
     let sep = args.iter().position(|a| a == "--")?;
     let argv = args[sep + 1..].to_vec();
     let mut target = None;
-    let mut timeout_secs = DEFAULT_TIMEOUT_SECS;
+    let mut timeout_secs = super::DEFAULT_TIMEOUT_SECS;
     let mut json = false;
     let mut opts = args[..sep].iter();
     while let Some(arg) = opts.next() {
@@ -358,12 +355,17 @@ impl Session {
             .map_err(|e| Failure::new(EXIT_OFFLINE, format!("lost {}: {e}", self.target)))
     }
 
-    /// The next message from the Target, answering its keep-alive probes on the way.
+    /// The next message from the Target, answering its keep-alive probes on the way. The Target
+    /// closing the session (Headless access switched off) is a refusal with its reason.
     pub async fn next(&mut self) -> Result<Message, Failure> {
         loop {
             let msg = next(&mut self.stream, &self.target).await?;
             match msg.union {
                 Some(message::Union::TestDelay(t)) => handle_test_delay(t, &mut self.stream).await,
+                Some(message::Union::Misc(Misc {
+                    union: Some(misc::Union::CloseReason(why)),
+                    ..
+                })) => return Err(Failure::new(EXIT_REFUSED, format!("{}: {why}", self.target))),
                 _ => return Ok(msg),
             }
         }

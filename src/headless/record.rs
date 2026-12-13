@@ -1,9 +1,7 @@
 //! What goes into the Command log, and when (1.9.0, ticket 03). The Target's hooks call these: the
-//! rebrand patches HEADLESS_LOG_* in connection.rs and ipc.rs, `tunnel::record_refused_tunnel` and
-//! `files::log_move`. A line that can't be written goes to the app log instead; a session never
+//! rebrand patches HEADLESS_LOG_* in connection.rs and ipc.rs, a run's own thread (target.rs),
+//! `tunnel::record_refused_tunnel` and `files::log_move`. A line that can't be written goes to the app log instead; a session never
 //! fails over its log line.
-
-use std::sync::Mutex;
 
 use base::message_proto::*;
 use hbb_common::log;
@@ -47,37 +45,22 @@ pub fn opened(lr: &LoginRequest, tunnel_to: &str, authorized: bool) {
     }
 }
 
-/// Runs waiting for their HeadlessExit: (session, Controller, command line).
-static RUNS: Mutex<Vec<(i32, String, String)>> = Mutex::new(Vec::new());
-
-/// A headless run arrived on `session` (the connection's id); its line is written when it ends.
-pub fn exec_started(session: i32, lr: &LoginRequest, run: &HeadlessRun) {
-    let mut runs = RUNS.lock().unwrap_or_else(|e| e.into_inner());
-    runs.push((session, controller(lr), command_line(&run.argv)));
-}
-
-/// `exit` is on its way to the Controller of `session`: one line for that run.
-pub fn exec_finished(session: i32, exit: &HeadlessExit) {
-    let run = {
-        let mut runs = RUNS.lock().unwrap_or_else(|e| e.into_inner());
-        let at = runs.iter().position(|(s, ..)| *s == session);
-        at.map(|i| runs.remove(i))
-    };
-    let Some((_, controller, command)) = run else {
-        return;
-    };
+/// A run's line, written by its own thread as it ends (target.rs).
+pub fn exec_ended(controller: &str, argv: &[String], exit: &HeadlessExit, session_ended: bool) {
     let result = if !exit.refused.is_empty() {
         format!("refused: {}", exit.refused)
     } else if exit.timed_out {
         format!("timed out, exit {}", exit.code)
+    } else if session_ended {
+        format!("stopped: the session ended, exit {}", exit.code)
     } else {
         format!("exit {}", exit.code)
     };
-    write(&controller, "exec", &command, &result);
+    write(controller, "exec", &command_line(argv), &result);
 }
 
 /// argv as a shell would take it back: words with anything unusual in single quotes.
-fn command_line(argv: &[String]) -> String {
+pub fn command_line(argv: &[String]) -> String {
     let plain = |s: &str| {
         !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:,+@%~".contains(c))
     };

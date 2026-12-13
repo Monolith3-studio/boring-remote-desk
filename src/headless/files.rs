@@ -328,13 +328,6 @@ pub struct Mover {
 }
 
 impl Mover {
-    pub fn wants(msg: &Message) -> bool {
-        matches!(
-            msg.union,
-            Some(message::Union::FileAction(_)) | Some(message::Union::FileResponse(_))
-        )
-    }
-
     /// `controller` names who asked, for the Command log; `send` reaches that Controller.
     pub fn take(&mut self, msg: Message, controller: String, send: impl FnMut(Message) + Send + 'static) {
         let tx = self.tx.get_or_insert_with(|| {
