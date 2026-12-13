@@ -3079,6 +3079,15 @@ def headless_checks(c):
            str(headless_proto_lines()))
 
 
+def headless_tunnel_checks(c):
+    """1.9.0 (ADR 0006, ticket 04): a headless tunnel is checked against localhost before the password."""
+    conn = c.read("src/server/connection.rs")
+    guard = conn.find("crate::headless::target::tunnel::refusal(lr.boring_headless, &lr.my_id, &pf)")
+    c.fact("a headless tunnel reaches only the Target's localhost, checked before the password (1.9.0)",
+           0 <= guard < conn.find("self.validate_password(")
+           and "pub const LOCAL_ONLY" in c.read("src/headless/target/tunnel.rs"))
+
+
 def run_checks(root):
     c = Check(root)
     workflow_guard(c)
@@ -3288,6 +3297,7 @@ def run_checks(root):
     direct_first_checks(c)
 
     headless_checks(c)  # 1.9.0, ADR 0006
+    headless_tunnel_checks(c)  # 1.9.0, ticket 04
 
     # protocol: every .proto in the tree is upstream's, byte for byte, except our pinned additions
     c.fact("protocol files are upstream's plus our LoginRequest fields and headless messages (boring/protocol.sha256)",

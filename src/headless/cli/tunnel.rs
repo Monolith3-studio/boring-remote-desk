@@ -1,0 +1,116 @@
+//! `tunnel <target> <rport> [lport]`: the Target's own localhost:<rport> at this machine's
+//! localhost:<lport>, until Ctrl-C or SIGTERM.
+//!
+//! One headless port-forward login carries every local connection as a channel of the existing
+//! multiplexed tunnel (crate::port_forward_mux). If that login ends, the next local connection
+//! logs in again. The Target decides what it lets a headless tunnel reach (target/tunnel.rs).
+
+use std::io::Write;
+
+use crate::port_forward_mux::{Claim, Tunnel};
+use hbb_common::{log, rendezvous_proto::ConnType, tokio};
+
+use super::{Failure, Headless, Session};
+
+pub const USAGE: &str = "usage: boring-remote tunnel <target> <rport> [lport]";
+
+pub struct Args<'a> {
+    target: &'a str,
+    host: String,
+    rport: i32,
+    lport: u16,
+}
+
+/// `<target> <rport> [lport]`. `rport` may name the Target's loopback too (`127.0.0.1:1025`,
+/// `[::1]:1025`); no lport, or 0, picks a free one.
+pub fn args(args: &[String]) -> Option<Args<'_>> {
+    let (target, remote, lport) = match args {
+        [target, remote] => (target, remote, "0"),
+        [target, remote, lport] => (target, remote, lport.as_str()),
+        _ => return None,
+    };
+    let (host, rport) = match remote.rsplit_once(':') {
+        Some((host, port)) => (host.to_owned(), port),
+        None => ("localhost".to_owned(), remote.as_str()),
+    };
+    Some(Args {
+        target,
+        host,
+        rport: rport.parse::<u16>().ok().filter(|p| *p != 0)?.into(),
+        lport: lport.parse().ok()?,
+    })
+}
+
+pub async fn tunnel(a: Args<'_>) -> Result<i32, Failure> {
+    let stop = stopped();
+    tokio::pin!(stop);
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", a.lport))
+        .await
+        .map_err(|e| Failure::new(1, format!("can't listen on localhost:{}: {e}", a.lport)))?;
+    let lport = listener
+        .local_addr()
+        .map_err(|e| Failure::new(1, format!("can't listen: {e}")))?
+        .port();
+    let tunnel = Tunnel::new();
+    tokio::select! {
+        _ = &mut stop => return Ok(0),
+        opened = open(&tunnel, &a) => opened?,
+    }
+    println!("{lport}");
+    std::io::stdout().flush().ok();
+    loop {
+        let socket = tokio::select! {
+            _ = &mut stop => return Ok(0),
+            accepted = listener.accept() => match accepted {
+                Ok((socket, _)) => socket,
+                Err(e) => {
+                    log::trace!("tunnel accept failed: {e}");
+                    continue;
+                }
+            },
+        };
+        if !matches!(tunnel.claim(), Claim::Muxed(_)) {
+            let reopened = tokio::select! {
+                _ = &mut stop => return Ok(0),
+                opened = open(&tunnel, &a) => opened,
+            };
+            if let Err(failure) = reopened {
+                eprintln!("boring-remote: {}", failure.message);
+                continue;
+            }
+        }
+        if let Claim::Muxed(handle) = tunnel.claim() {
+            if let Err(e) = handle.open(&a.host, a.rport, socket, Vec::new()) {
+                eprintln!("boring-remote: {e}");
+            }
+        }
+    }
+}
+
+/// Logs in as a headless port forward to `host:rport` and hands the session to `tunnel`.
+async fn open(tunnel: &Tunnel, a: &Args<'_>) -> Result<(), Failure> {
+    let ui = Headless::new(a.target, ConnType::PORT_FORWARD);
+    {
+        let mut lc = ui.lc.write().unwrap();
+        lc.port_forward = (a.host.clone(), a.rport);
+        lc.port_forward_multiplex = true;
+    }
+    let session = Session::connect_as(ui.clone(), a.target, ConnType::PORT_FORWARD).await?;
+    tunnel.set_muxed(session.stream, ui);
+    Ok(())
+}
+
+async fn stopped() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = term.recv() => {}
+                _ = tokio::signal::ctrl_c() => {}
+            }
+            return;
+        }
+    }
+    tokio::signal::ctrl_c().await.ok();
+}
