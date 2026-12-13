@@ -116,7 +116,9 @@ async fn pull(target: &str, remote: &str, local: &str, moved: &mut u64) -> Resul
     };
     let local = Path::new(local);
     let root = if local.is_dir() {
-        local.join(files::base_name(&dir.path))
+        let name = files::safe_name(files::base_name(&dir.path))
+            .ok_or_else(|| failed(format!("{target} sent {:?}, not a name to copy into {}", dir.path, local.display())))?;
+        local.join(name)
     } else {
         local.to_path_buf()
     };

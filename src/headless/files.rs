@@ -61,6 +61,13 @@ pub fn base_name(path: &str) -> &str {
         .unwrap_or_default()
 }
 
+/// `name` if it is one plain file or folder name a Controller may put under its own folder: what a
+/// Target sends as its path's last part is never trusted to stay there (`..`, `C:`).
+pub fn safe_name(name: &str) -> Option<&str> {
+    let plain = !matches!(name, "" | ".") && !name.contains(['/', '\\']);
+    (plain && fs::validate_file_name_no_traversal(name).is_ok()).then_some(name)
+}
+
 /// Everything a move of `root` carries: a file is one entry with an empty name; a folder is every
 /// folder (so empty ones arrive too) and file under it, named relative to it with `/`. Links are
 /// left out, not followed.
@@ -519,5 +526,19 @@ impl Worker {
         super::target::as_user::as_server(write);
         #[cfg(not(windows))]
         write();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_the_target_sends_never_leaves_the_local_folder() {
+        for path in ["", "/", ".", "..", "/Users/j/..", "C:\\x\\.."] {
+            assert_eq!(safe_name(base_name(path)), None, "{path:?}");
+        }
+        assert_eq!(safe_name(base_name("/Users/j/Deck/")), Some("Deck"));
+        assert_eq!(safe_name(base_name("C:\\Users\\j\\deck.pro")), Some("deck.pro"));
     }
 }
