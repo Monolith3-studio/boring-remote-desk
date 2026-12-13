@@ -535,6 +535,15 @@ class HeadlessOn(unittest.TestCase):
             p.communicate()
         self.assertTrue(gone(f"sleep {marker}"), "the command outlived its Controller")
 
+    def test_a_reader_that_closes_early_ends_the_exec(self):
+        """`exec <t> -- yes | head -1`: once nobody reads, exec ends (and so does `yes` on the Target),
+        not at the 10-minute timeout."""
+        start = time.time()
+        r = subprocess.run(f'"{BIN}" --headless exec {self.target.id} -- yes | head -1', shell=True,
+                           env={**os.environ, "HOME": self.ctl.home}, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.stdout, "y\n", r.stderr)
+        self.assertLess(time.time() - start, 30)
+
     def rss_mb(self):
         out = subprocess.run(["ps", "-o", "rss=", "-p", str(self.target.proc.pid)], capture_output=True, text=True)
         return int(out.stdout) / 1024

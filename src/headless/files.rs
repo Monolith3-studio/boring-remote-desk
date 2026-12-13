@@ -32,11 +32,11 @@ pub const STAT: i32 = -1;
 /// `Done{file_num: ALL}`: the whole move, not one file.
 pub const ALL: i32 = -1;
 
-const ON_MAC: bool = cfg!(target_os = "macos");
+pub const ON_MAC: bool = cfg!(target_os = "macos");
 
 /// A remote path on the Target: `~`, `~/...` and a relative path are from `home`, the logged-in
 /// user's (the server's own folder means nothing to a Controller).
-pub fn resolve(path: &str, home: &Path) -> PathBuf {
+pub fn on_target(path: &str, home: &Path) -> PathBuf {
     if path == "~" {
         return home.to_path_buf();
     }
@@ -406,7 +406,7 @@ impl Worker {
             };
             match fa.union {
                 Some(file_action::Union::ReadDir(rd)) => {
-                    let path = resolve(&rd.path, &self.home);
+                    let path = on_target(&rd.path, &self.home);
                     let (answer, said) = match stat(&path) {
                         Ok(entries) => (format!("ok, {} entries", entries.len()), fs::new_dir(STAT, shown(&path), entries)),
                         Err(err) => {
@@ -425,7 +425,7 @@ impl Worker {
     }
 
     fn get(&mut self, id: i32, path: &str) {
-        let root = resolve(path, &self.home);
+        let root = on_target(path, &self.home);
         let mut bytes = 0;
         let result = self.send_tree(id, &root, &mut bytes);
         self.finish("get", id, &root, bytes, result);
@@ -465,7 +465,7 @@ impl Worker {
     }
 
     fn put(&mut self, r: FileTransferReceiveRequest) {
-        let root = resolve(&r.path, &self.home);
+        let root = on_target(&r.path, &self.home);
         let mut bytes = 0;
         let result = self.receive_tree(&r, &root, &mut bytes);
         self.finish("put", r.id, &root, bytes, result);

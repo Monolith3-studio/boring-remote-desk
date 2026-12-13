@@ -6,12 +6,12 @@
 
 use std::{
     io::{IsTerminal, Read, Write},
-    sync::{Arc, Mutex, RwLock},
+    sync::{Arc, Mutex, PoisonError, RwLock},
 };
 
 use crate::{
     client::*,
-    headless::{COMMAND, EXIT_AUTH, EXIT_OFFLINE, EXIT_REFUSED, EXIT_TIMEOUT, PEER_FLAG},
+    headless::{COMMAND, EXIT_AUTH, EXIT_FAILED, EXIT_OFFLINE, EXIT_REFUSED, EXIT_TIMEOUT, PEER_FLAG},
 };
 use async_trait::async_trait;
 use base::message_proto::*;
@@ -200,7 +200,12 @@ async fn run_command(run: Exec, mut kept: Option<&mut Kept>) -> Result<Ended, Fa
         let msg = match stdin.as_mut() {
             Some(chunks) => tokio::select! {
                 chunk = chunks.recv() => {
-                    let input = chunk.unwrap_or(HeadlessInput { eof: true, ..Default::default() });
+                    let input = match chunk {
+                        Some(Ok(input)) => input,
+                        None => HeadlessInput { eof: true, ..Default::default() },
+                        // Not an end of input: the command would run on a part of it.
+                        Some(Err(err)) => return Err(Failure::new(EXIT_FAILED, format!("can't read stdin: {err}"))),
+                    };
                     if input.eof {
                         stdin = None;
                     }
@@ -218,14 +223,14 @@ async fn run_command(run: Exec, mut kept: Option<&mut Kept>) -> Result<Ended, Fa
                 if let Some(kept) = kept.as_deref_mut() {
                     let to = if out.stderr { &mut kept.stderr } else { &mut kept.stdout };
                     to.extend_from_slice(&out.data);
-                } else if out.stderr {
-                    let mut e = std::io::stderr();
-                    e.write_all(&out.data).ok();
-                    e.flush().ok();
                 } else {
-                    let mut o = std::io::stdout();
-                    o.write_all(&out.data).ok();
-                    o.flush().ok();
+                    // Nobody reading here any more (`| head -1`) ends the exec, and with it the command.
+                    let (name, written) = if out.stderr {
+                        ("stderr", write_out(std::io::stderr(), &out.data))
+                    } else {
+                        ("stdout", write_out(std::io::stdout(), &out.data))
+                    };
+                    written.map_err(|e| Failure::new(EXIT_FAILED, format!("can't write {name}: {e}")))?;
                 }
             }
             Some(message::Union::BoringHeadlessExit(exit)) => {
@@ -248,24 +253,34 @@ async fn run_command(run: Exec, mut kept: Option<&mut Kept>) -> Result<Ended, Fa
     }
 }
 
-/// This process's stdin as HeadlessInput chunks, the last one `eof`. A thread reads it: a pipe
-/// that never closes then only leaves that thread waiting.
-fn read_stdin() -> tokio::sync::mpsc::UnboundedReceiver<HeadlessInput> {
+fn write_out(mut to: impl Write, data: &[u8]) -> std::io::Result<()> {
+    to.write_all(data)?;
+    to.flush()
+}
+
+/// This process's stdin as HeadlessInput chunks, the last one `eof`, or the error that stopped the
+/// reading. A thread reads it: a pipe that never closes then only leaves that thread waiting.
+fn read_stdin() -> tokio::sync::mpsc::UnboundedReceiver<std::io::Result<HeadlessInput>> {
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     std::thread::spawn(move || {
         let mut stdin = std::io::stdin().lock();
         let mut buf = vec![0u8; 32 * 1024];
         loop {
             let (data, eof) = match stdin.read(&mut buf) {
-                Ok(0) | Err(_) => (Vec::new(), true),
+                Ok(0) => (Vec::new(), true),
                 Ok(n) => (buf[..n].to_vec(), false),
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(err) => {
+                    tx.send(Err(err)).ok();
+                    break;
+                }
             };
             let input = HeadlessInput {
                 data: data.into(),
                 eof,
                 ..Default::default()
             };
-            if tx.send(input).is_err() || eof {
+            if tx.send(Ok(input)).is_err() || eof {
                 break;
             }
         }
@@ -405,7 +420,7 @@ impl Headless {
     fn new(target: &str, conn_type: ConnType) -> Self {
         let mut lc = LoginConfigHandler::default();
         // Every verb's Target, by saved name or by ID (ticket 06).
-        lc.initialize(targets::resolve(target), conn_type, None, false, None, None, None);
+        lc.initialize(targets::id_of(target), conn_type, None, false, None, None, None);
         lc.boring_headless = true;
         Self {
             lc: Arc::new(RwLock::new(lc)),
@@ -414,7 +429,7 @@ impl Headless {
     }
 
     fn said(&self) -> Option<String> {
-        self.said.lock().unwrap().take()
+        self.said.lock().unwrap_or_else(PoisonError::into_inner).take()
     }
 }
 
@@ -428,11 +443,11 @@ impl Interface for Headless {
             _ if text.is_empty() => title.to_owned(),
             _ => text.to_owned(),
         };
-        *self.said.lock().unwrap() = Some(what);
+        *self.said.lock().unwrap_or_else(PoisonError::into_inner) = Some(what);
     }
 
     fn handle_login_error(&self, err: &str) -> bool {
-        *self.said.lock().unwrap() = Some(err.to_owned());
+        *self.said.lock().unwrap_or_else(PoisonError::into_inner) = Some(err.to_owned());
         false
     }
 

@@ -8,6 +8,7 @@ pub const NOT_FOUND: &str = "no such file or folder";
 
 /// The fix for a read macOS refused: TCC answers EPERM for Documents, Desktop, Downloads and the
 /// like until the reading app has Full Disk Access.
+#[cfg_attr(not(unix), allow(dead_code))]
 pub const GRANT_FDA: &str = "macOS blocked it. Give the Boring Remote app Full Disk Access on this Target \
      (System Settings > Privacy & Security > Full Disk Access), then try again.";
 
@@ -15,6 +16,7 @@ pub const GRANT_FDA: &str = "macOS blocked it. Give the Boring Remote app Full D
 const EPERM: i32 = 1;
 
 /// `mac`: the error came from a Mac, where EPERM on a file is TCC rather than plain permissions.
+#[cfg_attr(not(unix), allow(unused_variables))]
 pub fn explain(path: &str, err: &io::Error, mac: bool) -> String {
     #[cfg(unix)]
     if mac && err.raw_os_error() == Some(EPERM) {

@@ -87,17 +87,6 @@ impl Args<'_> {
     }
 }
 
-/// A file block's size, for the bytes a move reports.
-fn block_len(msg: &Message) -> u64 {
-    match &msg.union {
-        Some(message::Union::FileResponse(fr)) => match &fr.union {
-            Some(file_response::Union::Block(b)) => b.data.len() as u64,
-            _ => 0,
-        },
-        _ => 0,
-    }
-}
-
 fn failed(message: impl Into<String>) -> Failure {
     Failure::new(super::EXIT_FAILED, message)
 }
@@ -150,8 +139,7 @@ async fn pull(target: &str, remote: &str, local: &str, moved: &mut u64) -> Resul
 
 async fn push(target: &str, local: &str, remote: &str, force: bool, moved: &mut u64) -> Result<i32, Failure> {
     let from = PathBuf::from(local);
-    let mac = cfg!(target_os = "macos");
-    let entries = block_in_place(|| files::walk(&from)).map_err(|e| failed(files::explain(local, &e, mac)))?;
+    let entries = block_in_place(|| files::walk(&from)).map_err(|e| failed(files::explain(local, &e, files::ON_MAC)))?;
     let mut session = Session::connect(target, ConnType::FILE_TRANSFER).await?;
     let mut dest = remote.to_owned();
     let mut there = stat(&mut session, &dest).await?;
@@ -180,7 +168,7 @@ async fn push(target: &str, local: &str, remote: &str, force: bool, moved: &mut 
         session.send(&msg).await?;
         if block {
             sent += 1;
-            *moved += block_len(&msg);
+            *moved = reader.bytes;
         }
         while sent.saturating_sub(acked) >= 2 * WINDOW {
             if let Some(n) = put_reply(&mut session).await? {

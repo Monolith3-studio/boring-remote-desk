@@ -53,30 +53,35 @@ fn saved() -> Vec<Saved> {
 /// The ID `target` stands for: itself when a password is saved for it, else the one saved Target
 /// with that name (any case). Anything else comes back as typed; the login then stops at the
 /// missing password with [`not_saved`].
-pub(super) fn resolve(target: &str) -> String {
+pub(super) fn id_of(target: &str) -> String {
     if !PeerConfig::load(target).password.is_empty() {
         return target.to_owned();
     }
-    let wanted = target.to_lowercase();
-    let mut named = saved().into_iter().filter(|s| s.name.to_lowercase() == wanted);
-    match (named.next(), named.next()) {
-        (Some(one), None) => one.id,
+    let all = saved();
+    match named(&all, target)[..] {
+        [one] => one.id.clone(),
         _ => target.to_owned(),
     }
+}
+
+/// The saved Targets called `name` (any case).
+fn named<'a>(all: &'a [Saved], name: &str) -> Vec<&'a Saved> {
+    let wanted = name.to_lowercase();
+    all.iter().filter(|s| s.name.to_lowercase() == wanted).collect()
 }
 
 /// The error for a target with no saved password: the saved names and IDs close to it, and how to
 /// see them all or add one.
 pub(super) fn not_saved(target: &str) -> String {
-    let label = |s: Saved| if s.name.is_empty() { s.id } else { format!("{} ({})", s.name, s.id) };
+    let label = |s: &Saved| if s.name.is_empty() { s.id.clone() } else { format!("{} ({})", s.name, s.id) };
     let all = saved();
-    let wanted = target.to_lowercase();
-    if all.iter().filter(|s| s.name.to_lowercase() == wanted).count() > 1 {
-        let same: Vec<String> = all.into_iter().filter(|s| s.name.to_lowercase() == wanted).map(label).collect();
+    let same = named(&all, target);
+    if same.len() > 1 {
+        let same: Vec<String> = same.into_iter().map(label).collect();
         return format!("{target} is the name of more than one saved Target: {}. Use its ID.", same.join(", "));
     }
     let near: Vec<String> = all
-        .into_iter()
+        .iter()
         .filter(|s| close(target, &s.name) || close(target, &s.id))
         .map(label)
         .collect();

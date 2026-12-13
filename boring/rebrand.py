@@ -4859,14 +4859,15 @@ PATCHES += [
 
 # The boring-remote command (ticket 10): on a Mac, every start of the window or the --server agent
 # writes ~/.local/bin/boring-remote (src/headless/wrapper.rs), as the logged-in user. No admin prompt,
-# and an Update restarts the agent from the new bundle, which rewrites it. Right after the crash hook,
-# so logging is up; beside t20's line, not inside it.
+# and an Update restarts the agent from the new bundle, which rewrites it. After logging is up (and
+# t20's crash hook), anchored on upstream's next line rather than on t20's own.
+_LINUX_URI = "\n    // linux uni (url) go here.\n"
 HEADLESS_WRAPPER = (
-    "    // boring-remote (1.9.0, ADR 0006): the boring-remote command on PATH (src/headless/wrapper.rs).\n"
+    "    // boring-remote (1.9.0, ADR 0006): the boring-remote command (src/headless/wrapper.rs).\n"
     "    #[cfg(target_os = \"macos\")]\n"
     "    crate::headless::wrapper::on_start(&args);\n")
 PATCHES += [
-    ("src/core_main.rs", T20_HOOK_CORE, T20_HOOK_CORE + HEADLESS_WRAPPER,
+    ("src/core_main.rs", _LINUX_URI, HEADLESS_WRAPPER + _LINUX_URI,
      "the window and the agent write the boring-remote command (1.9.0)"),
 ]
 
