@@ -33,6 +33,14 @@ pub fn main(args: &[String]) -> i32 {
             Some((target, argv)) => rt.block_on(exec(target, argv)),
             None => usage(),
         },
+        Some("get") => match super::transfer::args(&args[1..]) {
+            Some((target, remote, local, false)) => rt.block_on(super::transfer::get(target, remote, local)),
+            _ => usage_of(super::transfer::GET_USAGE),
+        },
+        Some("put") => match super::transfer::args(&args[1..]) {
+            Some((target, local, remote, force)) => rt.block_on(super::transfer::put(target, local, remote, force)),
+            None => usage_of(super::transfer::PUT_USAGE),
+        },
         _ => usage(),
     };
     match result {
@@ -48,7 +56,7 @@ pub struct Failure {
 }
 
 impl Failure {
-    fn new(code: i32, message: impl Into<String>) -> Self {
+    pub(super) fn new(code: i32, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
@@ -63,6 +71,11 @@ fn fail(failure: Failure) -> i32 {
 
 fn usage() -> Result<i32, Failure> {
     eprintln!("{USAGE}");
+    Ok(2)
+}
+
+fn usage_of(line: &str) -> Result<i32, Failure> {
+    eprintln!("{line}");
     Ok(2)
 }
 

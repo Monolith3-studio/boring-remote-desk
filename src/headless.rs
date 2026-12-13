@@ -5,7 +5,10 @@
 //! connection. Both are wired into upstream files by boring/rebrand.py (HEADLESS_* patches).
 
 pub mod cli;
+mod file_errors;
+pub mod files;
 pub mod target;
+mod transfer;
 
 use hbb_common::config::Config;
 

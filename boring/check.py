@@ -3079,6 +3079,17 @@ def headless_checks(c):
            str(headless_proto_lines()))
 
 
+def headless_files_check(c):
+    """1.9.0 get/put: a headless session's file messages stay in the server process, ahead of the
+    file-transfer arm that hands them to the connection manager (which would open a window)."""
+    conn = c.read("src/server/connection.rs")
+    hook = conn.find("crate::headless::files::Mover::wants(&msg)")
+    cm_arm = conn.find("Some(message::Union::FileAction(fa)) => {")
+    c.fact("headless get/put never reaches the connection manager (1.9.0)",
+           0 <= hook < cm_arm and "boring_headless_files: crate::headless::files::Mover," in conn,
+           f"hook at {hook}, file-transfer arm at {cm_arm}")
+
+
 def run_checks(root):
     c = Check(root)
     workflow_guard(c)
@@ -3288,6 +3299,7 @@ def run_checks(root):
     direct_first_checks(c)
 
     headless_checks(c)  # 1.9.0, ADR 0006
+    headless_files_check(c)  # 1.9.0 get/put (ticket 05)
 
     # protocol: every .proto in the tree is upstream's, byte for byte, except our pinned additions
     c.fact("protocol files are upstream's plus our LoginRequest fields and headless messages (boring/protocol.sha256)",
