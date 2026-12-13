@@ -833,6 +833,12 @@ def simple_settings_checks(c):
                "label: 'All settings',", "child: const Text('Back to Settings'),"]
     missing = [n for n in needles if n not in settings]
     c.fact("Mac Settings is one simple page with Advanced behind it", not missing, "; ".join(missing))
+    # The header row is the 200px tab column: title + Back to Settings overflowed it by ~54px, so
+    # the button was cut off under the page ("Back to Sett"). It sits on its own row under it.
+    header = settings.split("  Widget _header(BuildContext context) {", 1)[-1].split("  Widget _listView(", 1)[0]
+    column = settings.split("                _header(context),\n", 1)[-1].split("_listView(tabs:", 1)[0]
+    c.fact("All settings: Back to Settings has its own row, not squeezed into the header",
+           "Back to Settings" not in header and "child: const Text('Back to Settings')," in column)
 
 
 SETUP_DART = "flutter/lib/desktop/kit/setup.dart"

@@ -1964,14 +1964,19 @@ PATCHES += [
     (SETTINGS, "  Widget _header(BuildContext context) {\n",
      SIMPLE_SETTINGS_METHOD + "  Widget _header(BuildContext context) {\n",
      "simple Settings wiring"),
-    (SETTINGS, "        const Spacer(),\n      ],\n",
-     "        const Spacer(),\n"
-     "        if (isMacOS)\n"
-     "          TextButton(\n"
-     "            onPressed: () => setState(() => _boringAdvanced = false),\n"
-     "            child: const Text('Back to Settings'),\n"
-     "          ).marginOnly(right: 20, top: 10),\n"
-     "      ],\n",
+    # Its own row under the title: beside it, in the 200px tab column, it overflowed by ~54px and
+    # the page covered its end ("Back to Sett"), so the way back looked broken.
+    (SETTINGS, "                _header(context),\n                Flexible(child: _listView(tabs: _settingTabs())),\n",
+     "                _header(context),\n"
+     "                if (isMacOS)\n"
+     "                  Align(\n"
+     "                    alignment: Alignment.centerLeft,\n"
+     "                    child: TextButton(\n"
+     "                      onPressed: () => setState(() => _boringAdvanced = false),\n"
+     "                      child: const Text('Back to Settings'),\n"
+     "                    ),\n"
+     "                  ).marginOnly(left: 8, bottom: 8),\n"
+     "                Flexible(child: _listView(tabs: _settingTabs())),\n",
      "Advanced goes back to the simple page"),
     # Port forward
     (PORT_FWD, "import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';\n",
@@ -2451,7 +2456,7 @@ T12_GATES = [
     "    if (isMacOS && _boringSetup) {\n",  # t06
     "    if (isMacOS) {\n      // Everything but Close goes behind More;",  # t07 toolbar
     "    if (isMacOS && !_boringAdvanced) {\n",  # t09 Settings
-    "        if (isMacOS)\n          TextButton(\n            onPressed: () => setState(() => _boringAdvanced = false),",  # t09
+    "                if (isMacOS)\n                  Align(\n",  # t09 Back to Settings
     "    if (isMacOS && showAccept) {\n",  # t04 approval prompt
 ]
 T12_EDITS = [(g, g.replace("if (isMacOS)", "if (isMacOS || isWindows)", 1)

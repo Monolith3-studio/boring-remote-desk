@@ -650,6 +650,16 @@ class RebrandSeam(unittest.TestCase):
         r = run(CHECK, self.root)
         self.assertIn("FAIL Mac Settings is one simple page with Advanced behind it", r.stdout)
 
+    BACK_ROW = "All settings: Back to Settings has its own row, not squeezed into the header"
+
+    def test_back_to_settings_has_its_own_row(self):
+        # The 200px header row cut the button off ("Back to Sett"): the owner's broken way back.
+        self.rebrand()
+        self.assertIn("PASS " + self.BACK_ROW, run(CHECK, self.root).stdout)
+        self.edit(rebrand.SETTINGS, "        const Spacer(),\n      ],\n",
+                  "        const Spacer(),\n        TextButton(onPressed: null, child: Text('Back to Settings')),\n      ],\n")
+        self.assertIn("FAIL " + self.BACK_ROW, run(CHECK, self.root).stdout)
+
     # --- v1.7 t06: three-screen Setup ----------------------------------------------
     def test_setup_unwired_fails_check(self):
         self.rebrand()
