@@ -3079,6 +3079,29 @@ def headless_checks(c):
            str(headless_proto_lines()))
 
 
+def headless_exec_checks(c):
+    """1.9.0 ticket 02: a headless run knows its session, so the session's stdin reaches it. The
+    hook sits before the file-transfer scope check, which would otherwise reject both messages."""
+    conn = c.read("src/server/connection.rs")
+    needles = ["crate::headless::target::start(self.inner.id(), run.clone(), send);",
+               "crate::headless::target::input(self.inner.id(), input.clone());"]
+    at = [conn.find(n) for n in needles]
+    scope = conn.find("if let Some(message) = self.authorized_scope_violation(&msg) {")
+    c.fact("a headless run gets its session's stdin, ahead of the scope check (1.9.0)",
+           all(0 <= i < scope for i in at), f"hooks at {at}, scope check at {scope}")
+
+
+def headless_files_check(c):
+    """1.9.0 get/put: a headless session's file messages stay in the server process, ahead of the
+    file-transfer arm that hands them to the connection manager (which would open a window)."""
+    conn = c.read("src/server/connection.rs")
+    hook = conn.find("crate::headless::files::Mover::wants(&msg)")
+    cm_arm = conn.find("Some(message::Union::FileAction(fa)) => {")
+    c.fact("headless get/put never reaches the connection manager (1.9.0)",
+           0 <= hook < cm_arm and "boring_headless_files: crate::headless::files::Mover," in conn,
+           f"hook at {hook}, file-transfer arm at {cm_arm}")
+
+
 def headless_tunnel_checks(c):
     """1.9.0 (ADR 0006, ticket 04): a headless tunnel is checked against localhost before the password."""
     conn = c.read("src/server/connection.rs")
@@ -3297,6 +3320,8 @@ def run_checks(root):
     direct_first_checks(c)
 
     headless_checks(c)  # 1.9.0, ADR 0006
+    headless_exec_checks(c)  # 1.9.0 ticket 02
+    headless_files_check(c)  # 1.9.0 get/put (ticket 05)
     headless_tunnel_checks(c)  # 1.9.0, ticket 04
 
     # protocol: every .proto in the tree is upstream's, byte for byte, except our pinned additions

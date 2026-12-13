@@ -5,7 +5,7 @@
 //! saved for that Target. Nothing here prompts: a missing password or a refusal is an exit code.
 
 use std::{
-    io::Write,
+    io::{IsTerminal, Read, Write},
     sync::{Arc, Mutex, RwLock},
 };
 
@@ -19,12 +19,15 @@ use hbb_common::{
     timeout, tokio, Stream,
 };
 
-use super::{EXIT_AUTH, EXIT_OFFLINE, EXIT_REFUSED, PEER_FLAG};
+use super::{EXIT_AUTH, EXIT_OFFLINE, EXIT_REFUSED, EXIT_TIMEOUT, PEER_FLAG};
 
 mod targets;
 mod tunnel;
 
-const USAGE: &str = "usage: boring-remote exec <target> -- <command> [args...]";
+const USAGE: &str = "usage: boring-remote exec [--timeout <seconds>] [--json] <target> -- <command> [args...]";
+
+/// `exec`'s own default, sent to the Target with every run (spec: 10 minutes).
+const DEFAULT_TIMEOUT_SECS: u32 = 600;
 
 pub fn main(args: &[String]) -> i32 {
     let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
@@ -40,8 +43,16 @@ pub fn main(args: &[String]) -> i32 {
             }
         },
         Some("exec") => match exec_args(&args[1..]) {
-            Some((target, argv)) => rt.block_on(exec(target, argv)),
+            Some(run) => rt.block_on(exec(run)),
             None => usage(),
+        },
+        Some("get") => match super::transfer::args(&args[1..]) {
+            Some((target, remote, local, false)) => rt.block_on(super::transfer::get(target, remote, local)),
+            _ => usage_of(super::transfer::GET_USAGE),
+        },
+        Some("put") => match super::transfer::args(&args[1..]) {
+            Some((target, local, remote, force)) => rt.block_on(super::transfer::put(target, local, remote, force)),
+            None => usage_of(super::transfer::PUT_USAGE),
         },
         Some("tunnel") => match tunnel::args(&args[1..]) {
             Some(a) => rt.block_on(tunnel::tunnel(a)),
@@ -65,7 +76,7 @@ pub struct Failure {
 }
 
 impl Failure {
-    fn new(code: i32, message: impl Into<String>) -> Self {
+    pub(super) fn new(code: i32, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
@@ -83,28 +94,128 @@ fn usage() -> Result<i32, Failure> {
     Ok(2)
 }
 
-/// `<target> -- <command...>`.
-fn exec_args(args: &[String]) -> Option<(&str, Vec<String>)> {
+fn usage_of(line: &str) -> Result<i32, Failure> {
+    eprintln!("{line}");
+    Ok(2)
+}
+
+/// `exec`'s command line, parsed.
+struct Exec {
+    target: String,
+    argv: Vec<String>,
+    timeout_secs: u32,
+    json: bool,
+}
+
+/// `[--timeout <seconds>] [--json] <target> -- <command...>`; options go before the `--`.
+fn exec_args(args: &[String]) -> Option<Exec> {
     let sep = args.iter().position(|a| a == "--")?;
-    match (&args[..sep], &args[sep + 1..]) {
-        ([target], argv) if !argv.is_empty() => Some((target.as_str(), argv.to_vec())),
-        _ => None,
+    let argv = args[sep + 1..].to_vec();
+    let mut target = None;
+    let mut timeout_secs = DEFAULT_TIMEOUT_SECS;
+    let mut json = false;
+    let mut opts = args[..sep].iter();
+    while let Some(arg) = opts.next() {
+        match arg.as_str() {
+            "--timeout" => timeout_secs = opts.next()?.parse().ok().filter(|s| *s > 0)?,
+            "--json" => json = true,
+            _ if arg.starts_with("--") || target.is_some() => return None,
+            _ => target = Some(arg.clone()),
+        }
     }
+    if argv.is_empty() {
+        return None;
+    }
+    Some(Exec {
+        target: target?,
+        argv,
+        timeout_secs,
+        json,
+    })
 }
 
 /// `exec`: run argv on the Target; its stdout and stderr here as they come, its exit code ours.
-async fn exec(target: &str, argv: Vec<String>) -> Result<i32, Failure> {
+/// With `--json`, both are kept and printed in one result object instead, failures included.
+async fn exec(run: Exec) -> Result<i32, Failure> {
+    if !run.json {
+        let target = run.target.clone();
+        let ended = run_command(run, None).await?;
+        if let Some(secs) = ended.timed_out {
+            return Err(Failure::new(
+                EXIT_TIMEOUT,
+                format!("timed out after {secs}s; the command was killed on {target}"),
+            ));
+        }
+        return Ok(ended.code);
+    }
+    let mut kept = Kept::default();
+    let (code, timed_out, error) = match run_command(run, Some(&mut kept)).await {
+        Ok(Ended { code, timed_out }) => (code, timed_out.is_some(), None),
+        Err(failure) => (failure.code, false, Some(failure.message)),
+    };
+    // `error` is set only when the command never ran or never finished: a 127 with no error is the
+    // command's own (not found), a 127 with one is an unreachable Target.
+    let result = serde_json::json!({
+        "stdout": String::from_utf8_lossy(&kept.stdout),
+        "stderr": String::from_utf8_lossy(&kept.stderr),
+        "exit_code": code,
+        "timed_out": timed_out,
+        "error": error,
+    });
+    println!("{result}");
+    Ok(code)
+}
+
+/// How a command ended on the Target: its exit code, or killed after `timed_out` seconds.
+struct Ended {
+    code: i32,
+    timed_out: Option<u32>,
+}
+
+/// `--json`'s copy of the command's output.
+#[derive(Default)]
+struct Kept {
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+/// Runs the command, its output straight to ours, or into `kept`.
+async fn run_command(run: Exec, mut kept: Option<&mut Kept>) -> Result<Ended, Failure> {
+    let target = run.target.as_str();
     let mut session = Session::connect(target, ConnType::FILE_TRANSFER).await?;
+    // A piped stdin goes to the command; a terminal's never does (nothing to wait for there).
+    let mut stdin = (!std::io::stdin().is_terminal()).then(read_stdin);
     let mut msg = Message::new();
     msg.set_boring_headless_run(HeadlessRun {
-        argv,
+        argv: run.argv,
+        timeout_secs: run.timeout_secs,
+        stdin: stdin.is_some(),
         ..Default::default()
     });
     session.send(&msg).await?;
     loop {
-        match session.next().await?.union {
+        let msg = match stdin.as_mut() {
+            Some(chunks) => tokio::select! {
+                chunk = chunks.recv() => {
+                    let input = chunk.unwrap_or(HeadlessInput { eof: true, ..Default::default() });
+                    if input.eof {
+                        stdin = None;
+                    }
+                    let mut msg = Message::new();
+                    msg.set_boring_headless_input(input);
+                    session.send(&msg).await?;
+                    continue;
+                }
+                msg = session.next() => msg?,
+            },
+            None => session.next().await?,
+        };
+        match msg.union {
             Some(message::Union::BoringHeadlessOutput(out)) => {
-                if out.stderr {
+                if let Some(kept) = kept.as_deref_mut() {
+                    let to = if out.stderr { &mut kept.stderr } else { &mut kept.stdout };
+                    to.extend_from_slice(&out.data);
+                } else if out.stderr {
                     let mut e = std::io::stderr();
                     e.write_all(&out.data).ok();
                     e.flush().ok();
@@ -116,13 +227,47 @@ async fn exec(target: &str, argv: Vec<String>) -> Result<i32, Failure> {
             }
             Some(message::Union::BoringHeadlessExit(exit)) => {
                 if !exit.refused.is_empty() {
-                    return Err(Failure::new(EXIT_REFUSED, exit.refused));
+                    return Err(Failure::new(EXIT_REFUSED, format!("{target}: {}", exit.refused)));
                 }
-                return Ok(exit.code);
+                if exit.timed_out {
+                    return Ok(Ended {
+                        code: EXIT_TIMEOUT,
+                        timed_out: Some(run.timeout_secs),
+                    });
+                }
+                return Ok(Ended {
+                    code: exit.code,
+                    timed_out: None,
+                });
             }
             _ => {}
         }
     }
+}
+
+/// This process's stdin as HeadlessInput chunks, the last one `eof`. A thread reads it: a pipe
+/// that never closes then only leaves that thread waiting.
+fn read_stdin() -> tokio::sync::mpsc::UnboundedReceiver<HeadlessInput> {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    std::thread::spawn(move || {
+        let mut stdin = std::io::stdin().lock();
+        let mut buf = vec![0u8; 32 * 1024];
+        loop {
+            let (data, eof) = match stdin.read(&mut buf) {
+                Ok(0) | Err(_) => (Vec::new(), true),
+                Ok(n) => (buf[..n].to_vec(), false),
+            };
+            let input = HeadlessInput {
+                data: data.into(),
+                eof,
+                ..Default::default()
+            };
+            if tx.send(input).is_err() || eof {
+                break;
+            }
+        }
+    });
+    rx
 }
 
 /// One logged-in headless connection to a Target.

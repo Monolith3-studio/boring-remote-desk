@@ -140,9 +140,16 @@ class Controller:
         saved = list(hashlib.sha256((PASSWORD + salt).encode()).digest())
         (peers / f"{name}.toml").write_text(f"password = {saved}\n")
 
-    def headless(self, *args, timeout=60):
+    def headless(self, *args, timeout=60, input=None):
+        """Runs a verb; stdin is `input`, or empty (never the test runner's own stdin)."""
         return subprocess.run([BIN, "--headless", *args], env={**os.environ, "HOME": self.home},
+                              input=input, stdin=None if input is not None else subprocess.DEVNULL,
                               capture_output=True, text=True, timeout=timeout, cwd=self.home)
+
+    def popen(self, *args, stdin=subprocess.DEVNULL):
+        return subprocess.Popen([BIN, "--headless", *args], env={**os.environ, "HOME": self.home},
+                                stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                cwd=self.home)
 
     def close(self):
         shutil.rmtree(self.home, ignore_errors=True)
@@ -312,6 +319,72 @@ class HeadlessOn(unittest.TestCase):
         r = self.exec("sh", "-c", "exit 3")
         self.assertEqual(r.returncode, 3, r.stderr)
 
+    def test_exec_keeps_stderr_and_stdout_apart(self):
+        r = self.exec("sh", "-c", "echo out; echo err >&2; echo out2; echo err2 >&2")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "out\nout2\n", "err\nerr2\n"))
+
+    def test_exec_streams_output_before_the_command_finishes(self):
+        p = self.ctl.popen("exec", self.target.id, "--", "sh", "-c", "echo first; sleep 6; echo second")
+        try:
+            start = time.time()
+            first = p.stdout.readline()
+            self.assertEqual(first, "first\n")
+            self.assertLess(time.time() - start, 5, "first line came only when the command ended")
+            self.assertIsNone(p.poll())
+            rest, _ = p.communicate(timeout=30)
+            self.assertEqual((rest, p.returncode), ("second\n", 0))
+        finally:
+            p.kill()
+            p.communicate()
+
+    def test_piped_stdin_reaches_the_command(self):
+        r = self.ctl.headless("exec", self.target.id, "--", "cat", input="x\n")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "x\n", ""))
+
+    def test_big_piped_stdin_arrives_whole(self):
+        data = "".join(f"line {i}\n" for i in range(50000))  # ~600 KB, past any pipe buffer
+        r = self.ctl.headless("exec", self.target.id, "--", "wc", "-c", input=data)
+        self.assertEqual((r.returncode, r.stdout.split()), (0, [str(len(data))]), r.stderr)
+
+    def test_json_prints_one_result_object(self):
+        r = self.ctl.headless("exec", "--json", self.target.id, "--", "sh", "-c", "echo out; echo err >&2; exit 3")
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertEqual(r.stderr, "")
+        self.assertEqual(json.loads(r.stdout),
+                         {"stdout": "out\n", "stderr": "err\n", "exit_code": 3, "timed_out": False, "error": None})
+
+    def test_json_timeout_keeps_the_output_so_far(self):
+        r = self.ctl.headless("exec", "--json", "--timeout", "1", self.target.id, "--", "sh", "-c", "echo started; sleep 20")
+        self.assertEqual(r.returncode, 124, r.stderr)
+        result = json.loads(r.stdout)
+        self.assertEqual((result["stdout"], result["exit_code"], result["timed_out"]), ("started\n", 124, True))
+
+    def test_json_tells_a_missing_command_from_an_unreachable_target(self):
+        missing = json.loads(self.ctl.headless("exec", "--json", self.target.id, "--", "no-such-command-02").stdout)
+        self.assertEqual((missing["exit_code"], missing["error"]), (127, None))
+        self.assertIn("no-such-command-02", missing["stderr"])
+        # A fresh Controller: one that has met the Target widens a dead port on its IP to the
+        # Target's known addresses (base::direct_link::widen) and gets through.
+        ctl = Controller()
+        self.addCleanup(ctl.close)
+        dead = f"{lan_address()}:{free_port()}"
+        ctl.remember(dead, self.target.salt)
+        r = ctl.headless("exec", "--json", dead, "--", "echo", "hi")
+        unreachable = json.loads(r.stdout)
+        self.assertEqual((r.returncode, unreachable["exit_code"]), (127, 127), r.stdout)
+        self.assertIn("reach", unreachable["error"])
+
+    def test_timeout_exits_124_and_kills_the_command_on_the_target(self):
+        marker = "37.%d" % (os.getpid() % 10000)  # a sleep only this test runs
+        start = time.time()
+        r = self.ctl.headless("exec", "--timeout", "2", self.target.id, "--", "sh", "-c", f"sleep {marker}; true")
+        self.assertEqual(r.returncode, 124, r.stderr)
+        self.assertLess(time.time() - start, 15)
+        self.assertIn("timed out", r.stderr)
+        time.sleep(0.5)
+        left = subprocess.run(["pgrep", "-f", f"sleep {marker}"], capture_output=True, text=True)
+        self.assertEqual(left.stdout, "", "the command is still running on the Target")
+
     def test_no_saved_password_is_refused_126_with_how_to_save_one(self):
         ctl = Controller()
         self.addCleanup(ctl.close)
@@ -385,6 +458,120 @@ class HeadlessOff(unittest.TestCase):
         self.assertEqual(r.returncode, 125, r.stderr)
         self.assertEqual(r.stdout, "")
         self.assertIn("Headless access", r.stderr)
+
+
+@unittest.skipUnless(sys.platform == "darwin", "Mac harness; Windows is ticket 08")
+class GetPut(unittest.TestCase):
+    """get/put (ticket 05). The Target's home is its temp HOME, so `~/...` lands there."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.target = Target(headless=True)
+        cls.there = pathlib.Path(cls.target.home)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.target.stop()
+
+    def setUp(self):
+        self.ctl = Controller()
+        self.addCleanup(self.ctl.close)
+        self.ctl.remember(self.target.id, self.target.salt)
+        self.here = pathlib.Path(tempfile.mkdtemp(prefix="bh-files-"))
+        self.addCleanup(shutil.rmtree, self.here, True)
+
+    def move(self, verb, *args):
+        return self.ctl.headless(verb, self.target.id, *args, timeout=120)
+
+    def test_a_file_put_then_got_back_is_byte_identical(self):
+        data = os.urandom(9 * 1024 * 1024 + 17)  # past the flow-control window both ways
+        (self.here / "deck.bin").write_bytes(data)
+        r = self.move("put", str(self.here / "deck.bin"), str(self.there / "deck.bin"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.there / "deck.bin").read_bytes(), data)
+        r = self.move("get", str(self.there / "deck.bin"), str(self.here / "back.bin"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.here / "back.bin").read_bytes(), data)
+
+    def tree(self, root):
+        """{relative path: bytes, or None for a folder} under root."""
+        return {p.relative_to(root).as_posix(): (None if p.is_dir() else p.read_bytes())
+                for p in sorted(root.rglob("*"))}
+
+    def test_a_folder_put_then_got_back_copies_the_tree(self):
+        lib = self.here / "Library"
+        (lib / "Playlists/Sunday").mkdir(parents=True)
+        (lib / "Empty").mkdir()
+        (lib / "a.pro").write_bytes(b"slide one")
+        (lib / ".hidden").write_bytes(b"dot file")
+        (lib / "Playlists/Sunday/b.pro").write_bytes(os.urandom(200_000))
+        (lib / "Playlists/zero.txt").write_bytes(b"")
+        r = self.move("put", str(lib), str(self.there / "LibCopy"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.tree(self.there / "LibCopy"), self.tree(lib))
+        back = self.here / "back"
+        back.mkdir()
+        r = self.move("get", str(self.there / "LibCopy"), str(back))  # an existing folder: goes inside
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.tree(back / "LibCopy"), self.tree(lib))
+
+    def test_tilde_is_the_logged_in_users_home_on_the_target(self):
+        (self.here / "note.txt").write_text("from the Controller")
+        r = self.move("put", str(self.here / "note.txt"), "~/tilde-note.txt")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.there / "tilde-note.txt").read_text(), "from the Controller")
+        (self.there / "Documents").mkdir(exist_ok=True)
+        (self.there / "Documents/log.txt").write_text("from the Target")
+        r = self.move("get", "~/Documents/log.txt", str(self.here / "log.txt"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.here / "log.txt").read_text(), "from the Target")
+
+    def test_put_onto_an_existing_file_needs_force(self):
+        (self.there / "keep.txt").write_text("old")
+        (self.here / "keep.txt").write_text("new")
+        r = self.move("put", str(self.here / "keep.txt"), "~/keep.txt")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("--force", r.stderr)
+        self.assertEqual((self.there / "keep.txt").read_text(), "old")
+        r = self.move("put", "--force", str(self.here / "keep.txt"), "~/keep.txt")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.there / "keep.txt").read_text(), "new")
+
+    def test_put_into_an_existing_folder_checks_the_name_it_lands_on(self):
+        (self.there / "Inbox").mkdir(exist_ok=True)
+        (self.there / "Inbox/bundle.zip").write_text("old")
+        (self.here / "bundle.zip").write_text("new")
+        r = self.move("put", str(self.here / "bundle.zip"), "~/Inbox")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual((self.there / "Inbox/bundle.zip").read_text(), "old")
+        r = self.move("put", str(self.here / "bundle.zip"), "~/Inbox", "--force")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.there / "Inbox/bundle.zip").read_text(), "new")
+
+    def test_a_missing_remote_path_fails_naming_it(self):
+        r = self.move("get", "~/not-there.txt", str(self.here / "x"))
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("not-there.txt: no such file or folder", r.stderr)
+        self.assertFalse((self.here / "x").exists())
+
+
+class FileErrorWording(unittest.TestCase):
+    """src/headless/file_errors.rs is std only: its #[test]s run with plain rustc (the real TCC
+    denial needs a Mac Target without Full Disk Access: acceptance, ticket 12)."""
+
+    def test_the_rust_unit_tests_pass(self):
+        rustc = shutil.which("rustc")
+        if not rustc:
+            self.skipTest("no rustc here")
+        out = tempfile.mkdtemp(prefix="bh-fe-")
+        self.addCleanup(shutil.rmtree, out, True)
+        src = HERE.parent.parent / "src/headless/file_errors.rs"
+        build = subprocess.run([rustc, "--edition", "2021", "--test", str(src), "-o", f"{out}/t"],
+                               capture_output=True, text=True)
+        self.assertEqual(build.returncode, 0, build.stderr)
+        run = subprocess.run([f"{out}/t"], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertNotIn("running 0 tests", run.stdout)
 
 
 if __name__ == "__main__":

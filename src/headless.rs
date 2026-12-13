@@ -5,7 +5,10 @@
 //! connection. Both are wired into upstream files by boring/rebrand.py (HEADLESS_* patches).
 
 pub mod cli;
+mod file_errors;
+pub mod files;
 pub mod target;
+mod transfer;
 
 use hbb_common::config::Config;
 
@@ -21,8 +24,11 @@ pub const PEER_FLAG: &str = "boring_headless";
 pub const OFF_ERROR: &str =
     "Headless access is off on this Target. Turn it on there: Settings > Security > Advanced > Headless access.";
 
+/// The Target's answer to a run with nobody logged in: there is no user to run as (never root).
+pub const NO_USER_ERROR: &str = "Nobody is logged in on this Target, so there is no user to run the command as. \
+     Log a user in (a planned reboot with automatic login does it), then try again.";
+
 /// Exit codes the CLI reserves; anything else from `exec` is the command's own.
-#[allow(dead_code)] // exec --timeout (ticket 02)
 pub const EXIT_TIMEOUT: i32 = 124;
 pub const EXIT_REFUSED: i32 = 125;
 pub const EXIT_AUTH: i32 = 126;
