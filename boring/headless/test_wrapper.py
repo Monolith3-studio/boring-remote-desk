@@ -3,8 +3,9 @@ a new login shell, the command by name.
 
 The Desk app writes `~/.local/bin/boring-remote` (a two-line sh script that execs the app binary's
 `--headless` mode) on every start of its window or its `--server` agent, so an Update (which restarts
-the agent from the new bundle) rewrites it. If no zsh startup file has `.local/bin` on PATH yet, it adds
-one line to `~/.zprofile`. Here the Target's `--server` (with a temp HOME) is the start that writes it.
+the agent from the new bundle) rewrites it. It never edits a shell startup file: ~/.local/bin is on PATH
+where Claude Code's installer put it there, or the person adds it. Here the Target's `--server` (with a
+temp HOME) is the start that writes it.
 """
 import os
 import pathlib
@@ -52,6 +53,8 @@ class NewShell(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.target = h.Target(headless=True)
+        # The PATH line Claude Code's installer (or the person) put in their own .zprofile.
+        (pathlib.Path(cls.target.home) / ".zprofile").write_text('export PATH="$HOME/.local/bin:$PATH"\n')
         ctl = h.Controller.__new__(h.Controller)
         ctl.home = cls.target.home
         ctl.remember(cls.target.id, cls.target.salt)
@@ -90,8 +93,8 @@ class NewShell(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == "darwin", "Mac wrapper; Windows' boring-remote.cmd is ticket 08")
 class EveryStart(unittest.TestCase):
-    """What each start of the app does to ~/.local/bin and ~/.zprofile. One `--server` at a time, with
-    no Target running (they would share the app's IPC socket)."""
+    """What each start of the app does to ~/.local/bin, and that it leaves the shell's startup files
+    alone. One `--server` at a time, with no Target running (they would share the app's IPC socket)."""
 
     def setUp(self):
         self.home = pathlib.Path(tempfile.mkdtemp(prefix="bh-wrap-"))
@@ -109,25 +112,19 @@ class EveryStart(unittest.TestCase):
             p.terminate()
             p.wait(10)
 
-    def path_lines(self, name=".zprofile"):
-        f = self.home / name
-        return [l for l in f.read_text().splitlines() if l.startswith("export PATH=") and ".local/bin" in l] \
-            if f.exists() else []
-
-    def test_each_start_rewrites_the_wrapper_and_adds_the_path_line_once(self):
+    def test_each_start_rewrites_the_wrapper_and_writes_no_shell_file(self):
         self.start(self.wrapper.exists)
         first = self.wrapper.read_text()
         self.assertIn(BIN, first)
         self.assertTrue(os.access(self.wrapper, os.X_OK))
         self.wrapper.write_text("#!/bin/sh\nexit 99\n")  # an old or broken one
         self.start(lambda: self.wrapper.read_text() == first)
-        self.assertEqual(len(self.path_lines()), 1, (self.home / ".zprofile").read_text())
+        self.assertEqual(sorted(p.name for p in self.home.iterdir() if p.name.startswith(".z")), [])
 
-    def test_the_path_line_keeps_whats_already_in_zprofile(self):
+    def test_a_zprofile_is_left_as_it_was(self):
         (self.home / ".zprofile").write_text("export EDITOR=vi")  # no trailing newline
-        self.start(lambda: self.path_lines())
-        text = (self.home / ".zprofile").read_text()
-        self.assertTrue(text.startswith("export EDITOR=vi\n"), text)
+        self.start(self.wrapper.exists)
+        self.assertEqual((self.home / ".zprofile").read_text(), "export EDITOR=vi")
 
     def test_a_shell_that_already_has_local_bin_on_path_is_left_alone(self):
         (self.home / ".zshrc").write_text('export PATH="$HOME/.local/bin:$PATH"\n')

@@ -13,11 +13,9 @@ use super::{
     files::{self, ALL, STAT, WINDOW},
 };
 
-pub const GET_USAGE: &str = "usage: boring-remote get [--json] <target> <remote path> <local path>";
-pub const PUT_USAGE: &str = "usage: boring-remote put [--json] [--force] <target> <local path> <remote path>";
+pub const GET_USAGE: &str = "get [--json] <target> <remote path> <local path>";
+pub const PUT_USAGE: &str = "put [--json] [--force] <target> <local path> <remote path>";
 
-/// Why a move failed, after the Target was reached: 1, as cp would.
-const FAILED: i32 = 1;
 const JOB: i32 = 1;
 
 /// A get or put's command line.
@@ -25,13 +23,17 @@ pub struct Args<'a> {
     target: &'a str,
     from: &'a str,
     to: &'a str,
-    pub force: bool,
+    force: bool,
     json: bool,
 }
 
-/// `[--json] [--force] <target> <from> <to>` (either option anywhere).
-pub fn args(args: &[String]) -> Option<Args<'_>> {
+/// `[--json] [--force] <target> <from> <to>`, either option anywhere; `--force` only when `force_ok`
+/// (put's, never get's).
+pub fn args(args: &[String], force_ok: bool) -> Option<Args<'_>> {
     let has = |opt: &str| args.iter().any(|a| a == opt);
+    if has("--force") && !force_ok {
+        return None;
+    }
     let rest: Vec<&str> = args
         .iter()
         .map(String::as_str)
@@ -97,7 +99,7 @@ fn block_len(msg: &Message) -> u64 {
 }
 
 fn failed(message: impl Into<String>) -> Failure {
-    Failure::new(FAILED, message)
+    Failure::new(super::EXIT_FAILED, message)
 }
 
 async fn pull(target: &str, remote: &str, local: &str, moved: &mut u64) -> Result<i32, Failure> {

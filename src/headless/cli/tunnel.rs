@@ -8,12 +8,16 @@
 
 use std::io::Write;
 
-use crate::port_forward_mux::{Claim, Tunnel};
+use crate::{
+    headless::{
+        cli::{Failure, Headless, Session},
+        COMMAND, EXIT_FAILED,
+    },
+    port_forward_mux::{Claim, Tunnel},
+};
 use hbb_common::{log, rendezvous_proto::ConnType, tokio};
 
-use super::{Failure, Headless, Session};
-
-pub const USAGE: &str = "usage: boring-remote tunnel [--json] <target> <rport> [lport]";
+pub const USAGE: &str = "tunnel [--json] <target> <rport> [lport]";
 
 pub struct Args<'a> {
     target: &'a str,
@@ -60,10 +64,10 @@ async fn serve(a: Args<'_>) -> Result<i32, Failure> {
     tokio::pin!(stop);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", a.lport))
         .await
-        .map_err(|e| Failure::new(1, format!("can't listen on localhost:{}: {e}", a.lport)))?;
+        .map_err(|e| Failure::new(EXIT_FAILED, format!("can't listen on localhost:{}: {e}", a.lport)))?;
     let lport = listener
         .local_addr()
-        .map_err(|e| Failure::new(1, format!("can't listen: {e}")))?
+        .map_err(|e| Failure::new(EXIT_FAILED, format!("can't listen: {e}")))?
         .port();
     let tunnel = Tunnel::new();
     tokio::select! {
@@ -93,13 +97,13 @@ async fn serve(a: Args<'_>) -> Result<i32, Failure> {
                 opened = open(&tunnel, &a) => opened,
             };
             if let Err(failure) = reopened {
-                eprintln!("boring-remote: {}", failure.message);
+                eprintln!("{COMMAND}: {}", failure.message);
                 continue;
             }
         }
         if let Claim::Muxed(handle) = tunnel.claim() {
             if let Err(e) = handle.open(&a.host, a.rport, socket, Vec::new()) {
-                eprintln!("boring-remote: {e}");
+                eprintln!("{COMMAND}: {e}");
             }
         }
     }
@@ -147,7 +151,7 @@ async fn stopped() {
 /// another way, instead of ending as soon as it starts.
 async fn ctrl_c() {
     if let Err(err) = tokio::signal::ctrl_c().await {
-        eprintln!("boring-remote: Ctrl-C won't stop this tunnel ({err}); end its process instead");
+        eprintln!("{COMMAND}: Ctrl-C won't stop this tunnel ({err}); end its process instead");
         std::future::pending::<()>().await;
     }
 }

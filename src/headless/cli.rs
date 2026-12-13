@@ -9,7 +9,10 @@ use std::{
     sync::{Arc, Mutex, RwLock},
 };
 
-use crate::client::*;
+use crate::{
+    client::*,
+    headless::{COMMAND, EXIT_AUTH, EXIT_OFFLINE, EXIT_REFUSED, EXIT_TIMEOUT, PEER_FLAG},
+};
 use async_trait::async_trait;
 use base::message_proto::*;
 use hbb_common::{
@@ -19,12 +22,10 @@ use hbb_common::{
     timeout, tokio, Stream,
 };
 
-use super::{EXIT_AUTH, EXIT_OFFLINE, EXIT_REFUSED, EXIT_TIMEOUT, PEER_FLAG};
-
 mod targets;
 mod tunnel;
 
-const USAGE: &str = "usage: boring-remote exec [--timeout <seconds>] [--json] <target> -- <command> [args...]";
+const USAGE: &str = "exec [--timeout <seconds>] [--json] <target> -- <command> [args...]";
 
 /// Windows starts a main thread with 1 MB of stack, which a debug build's session futures outgrow
 /// (a tunnel overflowed it); a Mac's has 8 MB. There a verb runs on a thread with as much.
@@ -49,31 +50,25 @@ fn run(args: &[String]) -> i32 {
     let result = match args.first().map(String::as_str) {
         Some("targets") => match targets::args(&args[1..]) {
             Some(json) => rt.block_on(targets::targets(json)),
-            None => {
-                eprintln!("{}", targets::USAGE);
-                Ok(2)
-            }
+            None => usage(targets::USAGE),
         },
         Some("exec") => match exec_args(&args[1..]) {
             Some(run) => rt.block_on(exec(run)),
-            None => usage(),
+            None => usage(USAGE),
         },
-        Some("get") => match super::transfer::args(&args[1..]) {
-            Some(a) if !a.force => rt.block_on(super::transfer::get(a)),
-            _ => usage_of(super::transfer::GET_USAGE),
+        Some("get") => match super::transfer::args(&args[1..], false) {
+            Some(a) => rt.block_on(super::transfer::get(a)),
+            None => usage(super::transfer::GET_USAGE),
         },
-        Some("put") => match super::transfer::args(&args[1..]) {
+        Some("put") => match super::transfer::args(&args[1..], true) {
             Some(a) => rt.block_on(super::transfer::put(a)),
-            None => usage_of(super::transfer::PUT_USAGE),
+            None => usage(super::transfer::PUT_USAGE),
         },
         Some("tunnel") => match tunnel::args(&args[1..]) {
             Some(a) => rt.block_on(tunnel::tunnel(a)),
-            None => {
-                eprintln!("{}", tunnel::USAGE);
-                Ok(2)
-            }
+            None => usage(tunnel::USAGE),
         },
-        _ => usage(),
+        _ => usage(USAGE),
     };
     match result {
         Ok(code) => code,
@@ -97,17 +92,13 @@ impl Failure {
 }
 
 fn fail(failure: Failure) -> i32 {
-    eprintln!("boring-remote: {}", failure.message);
+    eprintln!("{COMMAND}: {}", failure.message);
     failure.code
 }
 
-fn usage() -> Result<i32, Failure> {
-    eprintln!("{USAGE}");
-    Ok(2)
-}
-
-fn usage_of(line: &str) -> Result<i32, Failure> {
-    eprintln!("{line}");
+/// A verb's usage line; `words` is what follows the command's name.
+fn usage(words: &str) -> Result<i32, Failure> {
+    eprintln!("usage: {COMMAND} {words}");
     Ok(2)
 }
 

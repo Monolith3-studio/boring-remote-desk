@@ -18,7 +18,7 @@ use hbb_common::{
 
 use super::Failure;
 
-pub const USAGE: &str = "usage: boring-remote targets [--json]";
+pub const USAGE: &str = "targets [--json]";
 
 /// How long an address Target gets to answer before it's listed offline.
 const DIRECT_PROBE_MS: u64 = 3_000;
@@ -86,8 +86,9 @@ pub(super) fn not_saved(target: &str) -> String {
         format!(" Did you mean {}?", near.join(", "))
     };
     format!(
-        "no saved password for {target}.{hint} `boring-remote targets` lists the saved ones. To add \
-         one, connect to it once in the Boring Remote app with \"Remember password\" ticked, then try again."
+        "no saved password for {target}.{hint} `{} targets` lists the saved ones. To add one, connect \
+         to it once in the Boring Remote app with \"Remember password\" ticked, then try again.",
+        crate::headless::COMMAND
     )
 }
 

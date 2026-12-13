@@ -4872,26 +4872,16 @@ PATCHES += [
 
 # The boring-remote command on Windows (ticket 08; the .cmd is ticket 10's): the Windows build puts
 # boring/headless/boring-remote.cmd beside BoringRemote.exe, so the MSI (preprocess.py takes every file
-# in that folder) installs it there, and the MSI adds that folder to the system PATH (removed again on
-# uninstall).
+# in that folder) installs it there. The MSI leaves PATH alone: the RUNBOOK gives the full path. The
+# command's name is src/headless.rs COMMAND; the .cmd's file name follows it.
+HEADLESS_COMMAND = "boring-remote"
 _WIN_DLL_COPIED = ("    shutil.copy2('target/release/deps/dylib_virtual_display.dll',\n"
                    "                 flutter_build_dir_2)\n")
-HEADLESS_WIN_CMD = ("    # boring-remote (1.9.0, ADR 0006): the boring-remote command, beside the exe.\n"
-                    "    shutil.copy2('boring/headless/boring-remote.cmd', flutter_build_dir_2)\n")
-_MSI_TRAY_REF = '\t\t\t<ComponentRef Id="App.StartupFolder.ShortcutTray" />\n'
-HEADLESS_MSI_PATH = (
-    "\t\t\t<!-- boring-remote (1.9.0, ADR 0006): the install folder on PATH, for boring-remote.cmd. -->\n"
-    '\t\t\t<Component Id="App.Path" Guid="F6EC7397-C553-40D9-8B07-AA6050A0AAF2">\n'
-    '\t\t\t\t<Environment Id="App.Path" Name="PATH" Value="[INSTALLFOLDER_INNER]" Part="last" Action="set"'
-    ' System="yes" Permanent="no" />\n'
-    '\t\t\t\t<RegistryValue Root="HKLM" Key="Software\\$(var.Product)" Name="App.Path" Type="integer" Value="1"'
-    ' KeyPath="yes" />\n'
-    "\t\t\t</Component>\n")
+HEADLESS_WIN_CMD = (f"    # boring-remote (1.9.0, ADR 0006): the {HEADLESS_COMMAND} command, beside the exe.\n"
+                    f"    shutil.copy2('boring/headless/{HEADLESS_COMMAND}.cmd', flutter_build_dir_2)\n")
 PATCHES += [
     ("build.py", _WIN_DLL_COPIED, _WIN_DLL_COPIED + HEADLESS_WIN_CMD,
      "the Windows build puts boring-remote.cmd beside the exe (1.9.0)"),
-    (f"{MSI}/Components/RustDesk.wxs", _MSI_TRAY_REF, _MSI_TRAY_REF + HEADLESS_MSI_PATH,
-     "the MSI puts the install folder on PATH (1.9.0)"),
 ]
 
 # Settings switch (ticket 07): Settings > Security > Advanced > Headless access (for scripts), and on
@@ -5102,7 +5092,6 @@ ONCE = {
     "a headless session's PeerInfo says the Target serves it (1.9.0)",
     "the window and the agent write the boring-remote command (1.9.0)",
     "the Windows build puts boring-remote.cmd beside the exe (1.9.0)",
-    "the MSI puts the install folder on PATH (1.9.0)",
     "a headless session holds its commands and file moves (1.9.0)",
     "a headless session starts with nothing running (1.9.0)",
     "a headless session's commands and file moves skip the connection manager (1.9.0)",

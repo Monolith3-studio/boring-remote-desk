@@ -3116,17 +3116,16 @@ def headless_wrapper_check(c):
 
 
 def headless_windows_wrapper_check(c):
-    """1.9.0 ticket 08: the Windows build puts boring-remote.cmd beside the exe, so the MSI installs it,
-    and the MSI puts that folder on the system PATH."""
+    """1.9.0 ticket 08: the Windows build puts boring-remote.cmd beside the exe, so the MSI installs it.
+    The MSI leaves the system PATH alone (the RUNBOOK gives the full path)."""
+    cmd = f"boring/headless/{rebrand.HEADLESS_COMMAND}.cmd"
     build = c.read("build.py")
-    copied = build.find("shutil.copy2('boring/headless/boring-remote.cmd', flutter_build_dir_2)")
-    wxs = c.read("res/msi/Package/Components/RustDesk.wxs")
-    on_path = ('<Environment Id="App.Path" Name="PATH" Value="[INSTALLFOLDER_INNER]" Part="last" Action="set"'
-               ' System="yes" Permanent="no" />')
-    c.fact("Windows: boring-remote.cmd beside the exe, and its folder on PATH (1.9.0)",
+    copied = build.find(f"shutil.copy2('{cmd}', flutter_build_dir_2)")
+    wxs = c.read(f"{rebrand.MSI}/Components/RustDesk.wxs")
+    c.fact("Windows: boring-remote.cmd beside the exe; the MSI leaves PATH alone (1.9.0)",
            build.find("def build_flutter_windows(") < copied < build.find("if skip_portable_pack:")
-           and on_path in wxs and wxs.find(on_path) < wxs.find("<!--$AutoComonentStart$-->")
-           and bool(c.read("boring/headless/boring-remote.cmd")),
+           and 'Name="PATH"' not in wxs and bool(c.read(cmd))
+           and f'pub const COMMAND: &str = "{rebrand.HEADLESS_COMMAND}";' in c.read(HEADLESS_RS),
            f"copy at {copied}")
 
 

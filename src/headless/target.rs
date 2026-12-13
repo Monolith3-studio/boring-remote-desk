@@ -121,9 +121,6 @@ struct Stdin {
 /// the protocol slows a Controller's stdin down, so past this the command is stopped.
 const STDIN_WAITING: usize = 64 << 20;
 
-/// What the Controller sees on stderr when its stdin piled up.
-const STDIN_UNREAD: &str =
-    "boring-remote: stopped: the command wasn't reading its stdin (64 MiB were waiting on the Target)\n";
 
 /// Output the connection may hold for the Controller before a pump waits: the command then blocks
 /// on its own pipe, as it would writing to a slow terminal.
@@ -359,7 +356,8 @@ fn execute(
             Ok(Stop::Finished) | Err(mpsc::RecvTimeoutError::Disconnected) => return Ended::Itself,
             Ok(Stop::SessionEnded) => Ended::SessionEnded,
             Ok(Stop::StdinUnread) => {
-                output(&says, true, STDIN_UNREAD.as_bytes().to_vec());
+                let why = format!("{}: stopped: the command wasn't reading its stdin (64 MiB waited on the Target)\n", super::COMMAND);
+                output(&says, true, why.into_bytes());
                 Ended::StdinUnread
             }
             Err(mpsc::RecvTimeoutError::Timeout) => Ended::TimedOut,
@@ -457,7 +455,8 @@ fn pump(mut from: impl Read + Send + 'static, stderr: bool, send: Sink) -> std::
                 Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
                 Err(err) => {
                     let which = if stderr { "stderr" } else { "stdout" };
-                    output(&send, true, format!("boring-remote: lost the command's {which}: {err}\n").into_bytes());
+                    let why = format!("{}: lost the command's {which}: {err}\n", super::COMMAND);
+                    output(&send, true, why.into_bytes());
                     break;
                 }
             };

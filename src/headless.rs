@@ -16,6 +16,11 @@ pub mod wrapper;
 
 use hbb_common::config::Config;
 
+/// The command a Controller types (the Mac wrapper, the Windows .cmd beside the exe), and the name
+/// every message and usage line starts with. Renaming it is this line (and boring-remote.cmd's file
+/// name, rebrand.HEADLESS_COMMAND).
+pub const COMMAND: &str = "boring-remote";
+
 /// The Target's switch. Default off: upstream's `option2bool` reads an unset `enable-*` option as
 /// on, so this one is only ever read by [`enabled`].
 pub const OPTION_ENABLE_HEADLESS: &str = "enable-headless";
@@ -37,6 +42,9 @@ pub const NO_USER_ERROR: &str = "Nobody is logged in on this Target, so there is
 
 /// `exec`'s timeout when none is given (spec: 10 minutes).
 pub const DEFAULT_TIMEOUT_SECS: u32 = 600;
+
+/// A verb that reached the Target but failed (a move, a tunnel's local port), as cp would.
+pub const EXIT_FAILED: i32 = 1;
 
 /// Exit codes the CLI reserves; anything else from `exec` is the command's own.
 pub const EXIT_TIMEOUT: i32 = 124;
