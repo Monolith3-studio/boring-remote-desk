@@ -3102,6 +3102,17 @@ def headless_files_check(c):
            f"hook at {hook}, file-transfer arm at {cm_arm}")
 
 
+def headless_wrapper_check(c):
+    """1.9.0 ticket 10: on a Mac the window and the --server agent write ~/.local/bin/boring-remote on
+    every start, after logging is up and before the agent's arm (which never returns)."""
+    core = c.read("src/core_main.rs")
+    hook = core.find("crate::headless::wrapper::on_start(&args);")
+    c.fact("the window and the agent write the boring-remote command on every start (1.9.0)",
+           core.find("hbb_common::init_log(false, &log_name);") < hook < core.find('} else if args[0] == "--server" {')
+           and 'exec \'{quoted}\' --headless \\"$@\\"' in c.read("src/headless/wrapper.rs"),
+           f"hook at {hook}")
+
+
 def headless_tunnel_checks(c):
     """1.9.0 (ADR 0006, ticket 04): a headless tunnel is checked against localhost before the password."""
     conn = c.read("src/server/connection.rs")
@@ -3377,6 +3388,7 @@ def run_checks(root):
     headless_checks(c)  # 1.9.0, ADR 0006
     headless_exec_checks(c)  # 1.9.0 ticket 02
     headless_files_check(c)  # 1.9.0 get/put (ticket 05)
+    headless_wrapper_check(c)  # 1.9.0 ticket 10
     headless_tunnel_checks(c)  # 1.9.0, ticket 04
     headless_quiet_checks(c)  # 1.9.0, ticket 03
     headless_settings_checks(c)  # 1.9.0, ticket 07

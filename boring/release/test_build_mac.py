@@ -141,6 +141,13 @@ class DryRun(unittest.TestCase):
             if "MAC_SIGN_P12" in line and not line.lstrip().startswith("#"):
                 self.assertRegex(line, r"^\s*unset MAC_SIGN_P12 MAC_SIGN_P12_PASSWORD")
 
+    def test_the_build_wants_20_gib_free(self):
+        def free(gib):
+            self.stub("df", f'echo "Filesystem 1G-blocks Used Available"; echo "/dev/disk3 460 100 {gib}"')
+            return self.plan("v1.8.0")
+        self.assertNotIn("GiB free for the build", free(20))
+        self.assertIn("20 GiB free for the build (have 19)", free(19))
+
     def test_never_publishes_or_uses_finder_scripting(self):
         text = SCRIPT.read_text()
         self.assertNotRegex(text, r"gh release|curl|wrangler|scp |rsync|osascript|tell application")

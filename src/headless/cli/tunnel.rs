@@ -1,5 +1,6 @@
 //! `tunnel <target> <rport> [lport]`: the Target's own localhost:<rport> at this machine's
-//! localhost:<lport>, until Ctrl-C or SIGTERM.
+//! localhost:<lport>, until Ctrl-C or SIGTERM. Ready = one stdout line: the port, or `{"port": N}`
+//! with `--json` (`{"port": null, "error"}` if it never got there).
 //!
 //! One headless port-forward login carries every local connection as a channel of the existing
 //! multiplexed tunnel (crate::port_forward_mux). If that login ends, the next local connection
@@ -12,19 +13,21 @@ use hbb_common::{log, rendezvous_proto::ConnType, tokio};
 
 use super::{Failure, Headless, Session};
 
-pub const USAGE: &str = "usage: boring-remote tunnel <target> <rport> [lport]";
+pub const USAGE: &str = "usage: boring-remote tunnel [--json] <target> <rport> [lport]";
 
 pub struct Args<'a> {
     target: &'a str,
     host: String,
     rport: i32,
     lport: u16,
+    json: bool,
 }
 
-/// `<target> <rport> [lport]`. `rport` may name the Target's loopback too (`127.0.0.1:1025`,
+/// `[--json] <target> <rport> [lport]`. `rport` may name the Target's loopback too (`127.0.0.1:1025`,
 /// `[::1]:1025`); no lport, or 0, picks a free one.
 pub fn args(args: &[String]) -> Option<Args<'_>> {
-    let (target, remote, lport) = match args {
+    let json = args.first().is_some_and(|a| a == "--json");
+    let (target, remote, lport) = match &args[usize::from(json)..] {
         [target, remote] => (target, remote, "0"),
         [target, remote, lport] => (target, remote, lport.as_str()),
         _ => return None,
@@ -38,10 +41,21 @@ pub fn args(args: &[String]) -> Option<Args<'_>> {
         host,
         rport: rport.parse::<u16>().ok().filter(|p| *p != 0)?.into(),
         lport: lport.parse().ok()?,
+        json,
     })
 }
 
 pub async fn tunnel(a: Args<'_>) -> Result<i32, Failure> {
+    let json = a.json;
+    let served = serve(a).await;
+    if let (true, Err(failure)) = (json, &served) {
+        println!("{}", serde_json::json!({ "port": null, "error": failure.message }));
+    }
+    served
+}
+
+/// Listens, logs in, says the port, then carries connections until stopped. Fails only before the port line.
+async fn serve(a: Args<'_>) -> Result<i32, Failure> {
     let stop = stopped();
     tokio::pin!(stop);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", a.lport))
@@ -56,7 +70,11 @@ pub async fn tunnel(a: Args<'_>) -> Result<i32, Failure> {
         _ = &mut stop => return Ok(0),
         opened = open(&tunnel, &a) => opened?,
     }
-    println!("{lport}");
+    if a.json {
+        println!("{}", serde_json::json!({ "port": lport }));
+    } else {
+        println!("{lport}");
+    }
     std::io::stdout().flush().ok();
     loop {
         let socket = tokio::select! {

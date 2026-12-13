@@ -47,11 +47,11 @@ pub fn main(args: &[String]) -> i32 {
             None => usage(),
         },
         Some("get") => match super::transfer::args(&args[1..]) {
-            Some((target, remote, local, false)) => rt.block_on(super::transfer::get(target, remote, local)),
+            Some(a) if !a.force => rt.block_on(super::transfer::get(a)),
             _ => usage_of(super::transfer::GET_USAGE),
         },
         Some("put") => match super::transfer::args(&args[1..]) {
-            Some((target, local, remote, force)) => rt.block_on(super::transfer::put(target, local, remote, force)),
+            Some(a) => rt.block_on(super::transfer::put(a)),
             None => usage_of(super::transfer::PUT_USAGE),
         },
         Some("tunnel") => match tunnel::args(&args[1..]) {
@@ -71,8 +71,8 @@ pub fn main(args: &[String]) -> i32 {
 
 /// Why a verb ended without the Target's answer: what to print and the reserved exit code.
 pub struct Failure {
-    code: i32,
-    message: String,
+    pub(super) code: i32,
+    pub(super) message: String,
 }
 
 impl Failure {
