@@ -11,6 +11,7 @@ shares sockets or config with a Boring Remote installed here), or from $BORING_H
 import base64
 import hashlib
 import ipaddress
+import json
 import os
 import pathlib
 import shutil
@@ -127,9 +128,16 @@ class Controller:
         saved = list(hashlib.sha256((PASSWORD + salt).encode()).digest())
         (peers / f"{name}.toml").write_text(f"password = {saved}\n")
 
-    def headless(self, *args, timeout=60):
+    def headless(self, *args, timeout=60, input=None):
+        """Runs a verb; stdin is `input`, or empty (never the test runner's own stdin)."""
         return subprocess.run([BIN, "--headless", *args], env={**os.environ, "HOME": self.home},
+                              input=input, stdin=None if input is not None else subprocess.DEVNULL,
                               capture_output=True, text=True, timeout=timeout, cwd=self.home)
+
+    def popen(self, *args, stdin=subprocess.DEVNULL):
+        return subprocess.Popen([BIN, "--headless", *args], env={**os.environ, "HOME": self.home},
+                                stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                cwd=self.home)
 
     def close(self):
         shutil.rmtree(self.home, ignore_errors=True)
@@ -162,6 +170,72 @@ class HeadlessOn(unittest.TestCase):
     def test_exec_exits_with_the_commands_own_exit_code(self):
         r = self.exec("sh", "-c", "exit 3")
         self.assertEqual(r.returncode, 3, r.stderr)
+
+    def test_exec_keeps_stderr_and_stdout_apart(self):
+        r = self.exec("sh", "-c", "echo out; echo err >&2; echo out2; echo err2 >&2")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "out\nout2\n", "err\nerr2\n"))
+
+    def test_exec_streams_output_before_the_command_finishes(self):
+        p = self.ctl.popen("exec", self.target.id, "--", "sh", "-c", "echo first; sleep 6; echo second")
+        try:
+            start = time.time()
+            first = p.stdout.readline()
+            self.assertEqual(first, "first\n")
+            self.assertLess(time.time() - start, 5, "first line came only when the command ended")
+            self.assertIsNone(p.poll())
+            rest, _ = p.communicate(timeout=30)
+            self.assertEqual((rest, p.returncode), ("second\n", 0))
+        finally:
+            p.kill()
+            p.communicate()
+
+    def test_piped_stdin_reaches_the_command(self):
+        r = self.ctl.headless("exec", self.target.id, "--", "cat", input="x\n")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "x\n", ""))
+
+    def test_big_piped_stdin_arrives_whole(self):
+        data = "".join(f"line {i}\n" for i in range(50000))  # ~600 KB, past any pipe buffer
+        r = self.ctl.headless("exec", self.target.id, "--", "wc", "-c", input=data)
+        self.assertEqual((r.returncode, r.stdout.split()), (0, [str(len(data))]), r.stderr)
+
+    def test_json_prints_one_result_object(self):
+        r = self.ctl.headless("exec", "--json", self.target.id, "--", "sh", "-c", "echo out; echo err >&2; exit 3")
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertEqual(r.stderr, "")
+        self.assertEqual(json.loads(r.stdout),
+                         {"stdout": "out\n", "stderr": "err\n", "exit_code": 3, "timed_out": False, "error": None})
+
+    def test_json_timeout_keeps_the_output_so_far(self):
+        r = self.ctl.headless("exec", "--json", "--timeout", "1", self.target.id, "--", "sh", "-c", "echo started; sleep 20")
+        self.assertEqual(r.returncode, 124, r.stderr)
+        result = json.loads(r.stdout)
+        self.assertEqual((result["stdout"], result["exit_code"], result["timed_out"]), ("started\n", 124, True))
+
+    def test_json_tells_a_missing_command_from_an_unreachable_target(self):
+        missing = json.loads(self.ctl.headless("exec", "--json", self.target.id, "--", "no-such-command-02").stdout)
+        self.assertEqual((missing["exit_code"], missing["error"]), (127, None))
+        self.assertIn("no-such-command-02", missing["stderr"])
+        # A fresh Controller: one that has met the Target widens a dead port on its IP to the
+        # Target's known addresses (base::direct_link::widen) and gets through.
+        ctl = Controller()
+        self.addCleanup(ctl.close)
+        dead = f"{lan_address()}:{free_port()}"
+        ctl.remember(dead, self.target.salt)
+        r = ctl.headless("exec", "--json", dead, "--", "echo", "hi")
+        unreachable = json.loads(r.stdout)
+        self.assertEqual((r.returncode, unreachable["exit_code"]), (127, 127), r.stdout)
+        self.assertIn("reach", unreachable["error"])
+
+    def test_timeout_exits_124_and_kills_the_command_on_the_target(self):
+        marker = "37.%d" % (os.getpid() % 10000)  # a sleep only this test runs
+        start = time.time()
+        r = self.ctl.headless("exec", "--timeout", "2", self.target.id, "--", "sh", "-c", f"sleep {marker}; true")
+        self.assertEqual(r.returncode, 124, r.stderr)
+        self.assertLess(time.time() - start, 15)
+        self.assertIn("timed out", r.stderr)
+        time.sleep(0.5)
+        left = subprocess.run(["pgrep", "-f", f"sleep {marker}"], capture_output=True, text=True)
+        self.assertEqual(left.stdout, "", "the command is still running on the Target")
 
     def test_no_saved_password_is_refused_126_with_how_to_save_one(self):
         ctl = Controller()
