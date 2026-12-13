@@ -4825,6 +4825,32 @@ PATCHES += HEADLESS_PROTO + [
      "a headless session's PeerInfo says the Target serves it (1.9.0)"),
 ]
 
+# Ticket 02: a run knows its session (the connection's id), so the session's HeadlessInput (piped
+# stdin) reaches that run. Inserted just above ticket 01's hook, which then never sees a run.
+_HEADLESS_HOOK_TOP = "            // boring-remote (1.9.0, ADR 0006): a headless session's run-command messages.\n"
+HEADLESS_SESSION_MESSAGES = (
+    "            // boring-remote (1.9.0, ADR 0006): a headless run and its stdin, by session.\n"
+    "            #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+    "            if self.lr.boring_headless {\n"
+    "                match &msg.union {\n"
+    "                    Some(message::Union::BoringHeadlessRun(run)) => {\n"
+    "                        let mut inner = self.inner.clone();\n"
+    "                        let send = move |m| inner.send(Arc::new(m));\n"
+    "                        crate::headless::target::start(self.inner.id(), run.clone(), send);\n"
+    "                        return true;\n"
+    "                    }\n"
+    "                    Some(message::Union::BoringHeadlessInput(input)) => {\n"
+    "                        crate::headless::target::input(self.inner.id(), input.clone());\n"
+    "                        return true;\n"
+    "                    }\n"
+    "                    _ => {}\n"
+    "                }\n"
+    "            }\n")
+PATCHES += [
+    ("src/server/connection.rs", _HEADLESS_HOOK_TOP, HEADLESS_SESSION_MESSAGES + _HEADLESS_HOOK_TOP,
+     "a headless run gets its session's stdin (1.9.0)"),
+]
+
 # get/put (ticket 05): a headless session's file messages go to src/headless/files.rs in the server
 # process, never the connection manager (a headless session has none). After the scope check, so a
 # file transfer's own scope still applies; beside ticket 01's hook, not between its lines.
@@ -5052,6 +5078,7 @@ ONCE = {
     "a headless login is refused while Headless access is off (1.9.0)",
     "a headless session runs commands (1.9.0)",
     "a headless session's PeerInfo says the Target serves it (1.9.0)",
+    "a headless run gets its session's stdin (1.9.0)",
     "a headless session holds its own get/put (1.9.0)",
     "a headless session starts with no get/put (1.9.0)",
     "a headless session's get/put skips the connection manager (1.9.0)",
