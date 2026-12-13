@@ -34,15 +34,13 @@ pub const ALL: i32 = -1;
 
 const ON_MAC: bool = cfg!(target_os = "macos");
 
-/// `~` or `~/...` is `home`: the Target's logged-in user's.
+/// A remote path on the Target: `~`, `~/...` and a relative path are from `home`, the logged-in
+/// user's (the server's own folder means nothing to a Controller).
 pub fn resolve(path: &str, home: &Path) -> PathBuf {
     if path == "~" {
         return home.to_path_buf();
     }
-    match path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
-        Some(rest) => home.join(rest),
-        None => PathBuf::from(path),
-    }
+    home.join(path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")).unwrap_or(path))
 }
 
 pub fn is_single_file(entries: &[FileEntry]) -> bool {

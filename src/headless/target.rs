@@ -304,12 +304,14 @@ fn execute(
     };
     #[cfg(not(windows))]
     let spawned = {
+        let home = hbb_common::config::Config::get_home();
         let mut command = Command::new(program);
         // Its own process group, so a timeout kills everything it started, not just the first process.
-        #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
         command
             .args(args)
+            .current_dir(&home)
+            .env("PATH", login_path(&home))
             .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -387,6 +389,46 @@ fn execute(
         },
     };
     (exit, ended)
+}
+
+/// The PATH a new login shell of this user starts with, their ~/.zprofile (Homebrew, ~/.local/bin)
+/// included: the agent's own is launchd's short one, where `claude` isn't (spec story 17). A shell
+/// that hasn't answered in 5 s is left; then ~/.local/bin goes in front of the agent's PATH.
+#[cfg(not(windows))]
+fn login_path(home: &std::path::Path) -> std::ffi::OsString {
+    let fallback = || {
+        let mut path = home.join(".local/bin").into_os_string();
+        path.push(":");
+        path.push(std::env::var_os("PATH").unwrap_or_default());
+        path
+    };
+    let shell = std::env::var_os("SHELL").filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/zsh".into());
+    let mut ask = Command::new(shell);
+    std::os::unix::process::CommandExt::process_group(&mut ask, 0);
+    let asked = ask
+        .args(["-l", "-c", "echo; exec /usr/bin/printenv PATH"])
+        .current_dir(home)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn();
+    let Ok(shell) = asked else {
+        return fallback();
+    };
+    let pid = shell.id();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || tx.send(shell.wait_with_output()).ok());
+    match rx.recv_timeout(Duration::from_secs(5)) {
+        // What the profile itself printed comes first; PATH is the last line.
+        Ok(Ok(out)) => match String::from_utf8_lossy(&out.stdout).trim_end().rsplit('\n').next() {
+            Some(path) if !path.is_empty() => path.into(),
+            _ => fallback(),
+        },
+        _ => {
+            kill_tree(pid);
+            fallback()
+        }
+    }
 }
 
 /// Writes the Controller's stdin into the command until eof, then closes it. A command that

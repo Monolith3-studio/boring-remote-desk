@@ -76,7 +76,7 @@ def free_port():
 class Target:
     """A Desk app --server with its own HOME; the password is stored the legacy plain way it reads."""
 
-    def __init__(self, headless, env=None):
+    def __init__(self, headless, env=None, cwd=None):
         self.home = tempfile.mkdtemp(prefix="bh-target-")
         self.port = free_port()
         self.id = f"{lan_address()}:{self.port}"
@@ -89,8 +89,10 @@ class Target:
             options["enable-headless"] = "Y"
         (d / f"{APP}2.toml").write_text("[options]\n" + "".join(f"{k} = {toml_str(v)}\n" for k, v in options.items()))
         self.log = open(pathlib.Path(self.home) / "server.log", "w")
-        self.proc = subprocess.Popen([BIN, "--server"], env={**os.environ, "HOME": self.home, **(env or {})},
-                                     stdout=self.log, stderr=subprocess.STDOUT, cwd=self.home)
+        # launchd starts the agent with no ZDOTDIR: a login shell then reads this HOME's dot files.
+        own = {k: v for k, v in os.environ.items() if k != "ZDOTDIR"}
+        self.proc = subprocess.Popen([BIN, "--server"], env={**own, "HOME": self.home, **(env or {})},
+                                     stdout=self.log, stderr=subprocess.STDOUT, cwd=cwd or self.home)
         deadline = time.time() + 30
         while time.time() < deadline:
             try:
@@ -672,6 +674,50 @@ class HeadlessOff(unittest.TestCase):
         self.assertRegex(line[0], ISO_TIME)
         self.assertEqual(line[4], "refused: Headless access is off on this Target. Turn it on there: "
                                   "Settings > Security > Advanced > Headless access.")
+
+
+@unittest.skipUnless(sys.platform == "darwin", "Mac harness; Windows is ticket 08")
+class UsersOwnShell(unittest.TestCase):
+    """Story 17: `exec <t> -- claude -p ...` finds claude where the user's own login shell does, and
+    starts in their home, not in launchd's PATH and the agent's folder. The Target runs from /, as
+    the agent does."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.target = Target(headless=True, cwd="/")
+        cls.home = pathlib.Path(cls.target.home)
+        tools = cls.home / "tools"
+        tools.mkdir()
+        (tools / "br-story-17").write_text("#!/bin/sh\necho found\n")
+        (tools / "br-story-17").chmod(0o755)
+        (cls.home / ".zprofile").write_text('export PATH="$HOME/tools:$PATH"\n')
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.target.stop()
+
+    def setUp(self):
+        self.ctl = Controller()
+        self.addCleanup(self.ctl.close)
+        self.ctl.remember(self.target.id, self.target.salt)
+
+    def test_a_command_is_found_on_the_users_login_path(self):
+        r = self.ctl.headless("exec", self.target.id, "--", "br-story-17")
+        self.assertEqual((r.returncode, r.stdout), (0, "found\n"), r.stderr)
+
+    def test_a_command_starts_in_the_users_home(self):
+        r = self.ctl.headless("exec", self.target.id, "--", "pwd", "-P")
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, os.path.realpath(self.home)), r.stderr)
+
+    def test_a_relative_remote_path_is_from_the_users_home(self):
+        here = pathlib.Path(tempfile.mkdtemp(prefix="bh-files-"))
+        self.addCleanup(shutil.rmtree, here, True)
+        (here / "rel.txt").write_text("relative")
+        r = self.ctl.headless("put", self.target.id, str(here / "rel.txt"), "rel.txt")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.home / "rel.txt").read_text(), "relative")
+        r = self.ctl.headless("get", self.target.id, "rel.txt", str(here / "back.txt"))
+        self.assertEqual((r.returncode, (here / "back.txt").read_text()), (0, "relative"), r.stderr)
 
 
 @unittest.skipUnless(sys.platform == "darwin", "Mac harness; Windows is ticket 08")
