@@ -536,6 +536,24 @@ class HeadlessOn(unittest.TestCase):
         self.assertEqual(fetch(lport), WebServer.BODY)
         self.assertEqual(stop(proc), 0)
 
+    def test_tunnel_json_prints_one_port_object_then_nothing(self):
+        web = self.web()
+        proc = self.ctl.start("tunnel", "--json", self.target.id, str(web.port))
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        lport = json.loads(first_line(proc))["port"]
+        self.assertEqual(fetch(lport), WebServer.BODY)
+        self.assertEqual(stop(proc), 0)
+        self.assertEqual(proc.communicate()[0], "", "stdout after the port line")
+
+    def test_tunnel_json_refused_says_why_with_no_port(self):
+        other = f"{lan_address()}:{free_port()}"
+        r = self.ctl.headless("tunnel", "--json", self.target.id, other)
+        self.assertEqual(r.returncode, 125, r.stderr)
+        result = json.loads(r.stdout)
+        self.assertIsNone(result["port"])
+        self.assertIn("localhost", result["error"])
+        self.assertIn("localhost", r.stderr)
+
     def test_tunnel_to_another_host_is_refused_125_and_logged(self):
         web = self.web("0.0.0.0")  # reachable on the LAN address, so only the refusal stops it
         other = f"{lan_address()}:{web.port}"
