@@ -4872,6 +4872,80 @@ PATCHES += [
      "a headless tunnel reaches the Target's own localhost only (1.9.0)"),
 ]
 
+# Quiet + logged (ticket 03): a headless session never asks for the connection-manager window (no
+# Login to the CM, no `--cm` started); a screen session still does. Every headless session and
+# every Headless access switch change goes into the Command log (src/headless/record.rs,
+# command_log.rs). Each hook is its own insertion beside upstream lines, never inside another
+# ticket's patch.
+_START_CM = "    fn try_start_cm(&mut self, peer_id: String, name: String, authorized: bool) {\n"
+HEADLESS_QUIET_CM = (
+    "        // boring-remote (1.9.0, ADR 0006): a headless session shows nothing on this screen; a\n"
+    "        // tunnel's opening is logged instead.\n"
+    "        #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+    "        if self.lr.boring_headless {\n"
+    "            crate::headless::record::opened(&self.lr, &self.port_forward_address, authorized);\n"
+    "            return;\n"
+    "        }\n")
+_START_CM_IPC = "    fn try_start_cm_ipc(&mut self) {\n"
+HEADLESS_QUIET_CM_IPC = (
+    "        // boring-remote (1.9.0, ADR 0006): no connection manager for a headless session.\n"
+    "        #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+    "        if self.lr.boring_headless {\n"
+    "            return;\n"
+    "        }\n")
+_LOGIN_ERROR_SET = ("        let mut res = LoginResponse::new();\n"
+                    "        res.set_error(err.to_string());\n")
+HEADLESS_LOG_REFUSED = (
+    "        // boring-remote (1.9.0, ADR 0006): a refused headless login goes into the Command log.\n"
+    "        #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+    "        crate::headless::record::refused(&self.lr, &err.to_string());\n")
+_AUTHED_TOP = ("        if self.authorized {\n"
+               "            if matches!(msg.union.as_ref(), Some(message::Union::LoginRequest(_))) {\n"
+               "                return true;\n"
+               "            }\n")
+HEADLESS_LOG_RUN = (
+    "            // boring-remote (1.9.0, ADR 0006): a headless run is logged when its exit goes out.\n"
+    "            #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+    "            if let (true, Some(message::Union::BoringHeadlessRun(run))) = (self.lr.boring_headless, &msg.union) {\n"
+    "                crate::headless::record::exec_started(self.inner.id(), &self.lr, run);\n"
+    "            }\n")
+_INNER_SEND = ("    fn send(&mut self, msg: Arc<Message>) {\n"
+               "        // Send SwitchDisplay on the same channel as VideoFrame to avoid send order problems.\n")
+HEADLESS_LOG_EXIT = (
+    "        // boring-remote (1.9.0, ADR 0006): a headless run's exit: its Command log line.\n"
+    "        #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+    "        if let Some(message::Union::BoringHeadlessExit(exit)) = &msg.union {\n"
+    "            crate::headless::record::exec_finished(self.id, exit);\n"
+    "        }\n")
+_OPTIONS_SET = ("            Some(value) => {\n"
+                "                let _chk = CheckIfRestart::new();\n")
+HEADLESS_LOG_SWITCH = (
+    "                // boring-remote (1.9.0, ADR 0006): Headless access on/off goes into the Command log.\n"
+    "                #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+    "                let _headless = crate::headless::record::SwitchWatch::new();\n")
+_SYNC_SET = ("            let (config, config2) = *configs;\n"
+             "            let _chk = CheckIfRestart::new();\n")
+HEADLESS_LOG_SWITCH_SYNC = (
+    "            // boring-remote (1.9.0, ADR 0006): Headless access on/off goes into the Command log.\n"
+    "            #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+    "            let _headless = crate::headless::record::SwitchWatch::new();\n")
+PATCHES += [
+    ("src/server/connection.rs", _START_CM, _START_CM + HEADLESS_QUIET_CM,
+     "a headless session asks for no connection-manager window (1.9.0)"),
+    ("src/server/connection.rs", _START_CM_IPC, _START_CM_IPC + HEADLESS_QUIET_CM_IPC,
+     "a headless session starts no connection manager (1.9.0)"),
+    ("src/server/connection.rs", _LOGIN_ERROR_SET, _LOGIN_ERROR_SET + HEADLESS_LOG_REFUSED,
+     "a refused headless login is in the Command log (1.9.0)"),
+    ("src/server/connection.rs", _AUTHED_TOP, _AUTHED_TOP + HEADLESS_LOG_RUN,
+     "a headless run is in the Command log (1.9.0)"),
+    ("src/server/connection.rs", _INNER_SEND, _INNER_SEND + HEADLESS_LOG_EXIT,
+     "a headless run's exit writes its Command log line (1.9.0)"),
+    ("src/ipc.rs", _OPTIONS_SET, _OPTIONS_SET + HEADLESS_LOG_SWITCH,
+     "Headless access on/off from Settings is in the Command log (1.9.0)"),
+    ("src/ipc.rs", _SYNC_SET, _SYNC_SET + HEADLESS_LOG_SWITCH_SYNC,
+     "Headless access on/off from a config sync is in the Command log (1.9.0)"),
+]
+
 COPIES = [
     ("msi/WixUIBannerBmp.bmp", f"{MSI}/Resources/WixUIBannerBmp.bmp", "MSI banner art, 493x58"),
     ("msi/WixUIDialogBmp.bmp", f"{MSI}/Resources/WixUIDialogBmp.bmp", "MSI dialog art, 493x312"),
@@ -4981,6 +5055,13 @@ ONCE = {
     "a headless session holds its own get/put (1.9.0)",
     "a headless session starts with no get/put (1.9.0)",
     "a headless session's get/put skips the connection manager (1.9.0)",
+    "a headless session asks for no connection-manager window (1.9.0)",
+    "a headless session starts no connection manager (1.9.0)",
+    "a refused headless login is in the Command log (1.9.0)",
+    "a headless run is in the Command log (1.9.0)",
+    "a headless run's exit writes its Command log line (1.9.0)",
+    "Headless access on/off from Settings is in the Command log (1.9.0)",
+    "Headless access on/off from a config sync is in the Command log (1.9.0)",
     "macOS and Windows tray Quit never uninstalls the service (1.8.2, 1.8.3)",
     "macOS Remote access off never uninstalls the service (1.8.2)",
     "Windows Remote access off never uninstalls the service (1.8.3)",

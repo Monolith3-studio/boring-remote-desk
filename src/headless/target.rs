@@ -14,6 +14,7 @@ pub mod tunnel;
 /// Why this login can't be a headless session here, or None to carry on with the usual login.
 pub fn refusal(lr: &LoginRequest) -> Option<&'static str> {
     if lr.boring_headless && !super::enabled() {
+        super::record::refused(lr, super::OFF_ERROR);
         return Some(super::OFF_ERROR);
     }
     None

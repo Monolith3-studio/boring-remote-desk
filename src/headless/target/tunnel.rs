@@ -22,9 +22,9 @@ fn is_local(host: &str) -> bool {
     host.eq_ignore_ascii_case("localhost") || matches!(host, "127.0.0.1" | "::1" | "[::1]")
 }
 
-/// Where a refused headless tunnel is recorded: the app log for now, the Command log (ticket 03).
+/// A refused headless tunnel goes into the Command log with the address it asked for.
 fn record_refused_tunnel(controller: &str, addr: &str) {
-    hbb_common::log::warn!("headless tunnel refused: {addr} (Controller {controller}): not this Target's localhost");
+    crate::headless::record::write(controller, "tunnel", addr, &format!("refused: {LOCAL_ONLY}"));
 }
 
 #[cfg(test)]

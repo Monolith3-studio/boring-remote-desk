@@ -3099,6 +3099,41 @@ def headless_tunnel_checks(c):
            and "pub const LOCAL_ONLY" in c.read("src/headless/target/tunnel.rs"))
 
 
+def headless_quiet_checks(c):
+    """1.9.0 (ticket 03): a headless session returns before anything tells or starts the connection
+    manager (its window), and the Command log hooks landed: run + exit, refusals, the switch."""
+    conn = c.read("src/server/connection.rs")
+    ipc = c.read("src/ipc.rs")
+
+    def returns_first(signature, upstream_body):
+        """The headless return sits between the fn's signature and its upstream first line."""
+        at = conn.find(signature)
+        return 0 <= at < conn.find("if self.lr.boring_headless {", at) < conn.find(upstream_body, at)
+
+    c.fact("a headless session asks for no connection-manager window; a screen session still does (1.9.0)",
+           returns_first("fn try_start_cm(&mut self, peer_id: String, name: String, authorized: bool) {",
+                         "self.send_to_cm(ipc::Data::Login {")
+           and returns_first("fn try_start_cm_ipc(&mut self) {", "self.start_cm_ipc_para.take()"))
+    needles = [
+        (conn, "crate::headless::record::refused(&self.lr, &err.to_string());"),
+        (conn, "crate::headless::record::exec_started(self.inner.id(), &self.lr, run);"),
+        (conn, "crate::headless::record::exec_finished(self.id, exit);"),
+        (c.read("src/headless/target.rs"), "super::record::refused(lr, super::OFF_ERROR);"),
+        (c.read("src/headless/target/tunnel.rs"), "crate::headless::record::write(controller, \"tunnel\""),
+        (c.read("src/headless/files.rs"), "super::record::write(controller, verb, path"),
+    ]
+    missing = [n for text, n in needles if n not in text]
+    watch = "let _headless = crate::headless::record::SwitchWatch::new();"
+    options = ipc.find("Data::Options(value) => match value {")
+    sync = ipc.find("Data::SyncConfig(Some(configs)) => {")
+    if not (options < ipc.find(watch, options) < ipc.find("Config::set_options(", options)):
+        missing.append("ipc.rs: the switch watch is set before Settings' options are stored")
+    if not (sync < ipc.find(watch, sync) < ipc.find("Config::set(config);", sync)):
+        missing.append("ipc.rs: the switch watch is set before a config sync is stored")
+    c.fact("every headless session and switch change reaches the Command log (1.9.0)",
+           not missing, "; ".join(missing))
+
+
 def run_checks(root):
     c = Check(root)
     workflow_guard(c)
@@ -3310,6 +3345,7 @@ def run_checks(root):
     headless_checks(c)  # 1.9.0, ADR 0006
     headless_files_check(c)  # 1.9.0 get/put (ticket 05)
     headless_tunnel_checks(c)  # 1.9.0, ticket 04
+    headless_quiet_checks(c)  # 1.9.0, ticket 03
 
     # protocol: every .proto in the tree is upstream's, byte for byte, except our pinned additions
     c.fact("protocol files are upstream's plus our LoginRequest fields and headless messages (boring/protocol.sha256)",

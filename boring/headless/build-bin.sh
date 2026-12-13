@@ -37,6 +37,15 @@ for p in [*(root / "src").rglob("*.rs"), *(root / "libs").rglob("*.rs")]:
         hosted += 1
 if not hosted:
     sys.exit("build-bin: the Hosted servers' name wasn't found to redirect")
+# Test build only (ticket 03): BORING_HEADLESS_TEST_SCREEN set makes the CLI log in without the
+# headless mark, as the Desk app's own windows do, so the harness can show a normal session still
+# gets the connection-manager window. The shipped binary has no such knob.
+cli = root / "src/headless/cli.rs"
+mark = "lc.boring_headless = true;"
+if cli.read_text().count(mark) != 1:
+    sys.exit(f"build-bin: {mark!r} not found once in {cli}")
+cli.write_text(cli.read_text().replace(
+    mark, 'lc.boring_headless = std::env::var_os("BORING_HEADLESS_TEST_SCREEN").is_none();'))
 PY
 # build.rs writes src/version.rs into the copy; --delete must leave it.
 rsync -rlp --checksum --delete --exclude /src/version.rs "$STAGE/" "$SRC/"

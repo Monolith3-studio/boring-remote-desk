@@ -5,8 +5,10 @@
 //! connection. Both are wired into upstream files by boring/rebrand.py (HEADLESS_* patches).
 
 pub mod cli;
+pub mod command_log;
 mod file_errors;
 pub mod files;
+pub mod record;
 pub mod target;
 mod transfer;
 

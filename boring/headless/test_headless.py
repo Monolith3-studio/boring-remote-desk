@@ -11,6 +11,8 @@ shares sockets or config with a Boring Remote installed here), or from $BORING_H
 import base64
 import hashlib
 import ipaddress
+import json
+import re
 import os
 import pathlib
 import shutil
@@ -199,6 +201,110 @@ def stop(proc):
         raise
 
 
+def command_log(target):
+    """The Target's Command log (ticket 03): ~/Library/Logs/BoringRemote/commands.log of the user its
+    server runs as, so under the test Target's temp HOME."""
+    return pathlib.Path(target.home) / "Library/Logs/BoringRemote/commands.log"
+
+
+def log_lines(target):
+    """The Command log's lines, each split into its fields: time, Controller, verb, what, result."""
+    path = command_log(target)
+    if not path.exists():
+        return []
+    return [line.split("\t") for line in path.read_text().splitlines()]
+
+
+def wait_for_lines(target, since, count=1, timeout=10):
+    """The lines written after the first `since` ones, once there are at least `count` of them."""
+    deadline = time.time() + timeout
+    while True:
+        new = log_lines(target)[since:]
+        if len(new) >= count or time.time() > deadline:
+            return new
+        time.sleep(0.1)
+
+
+ISO_TIME = r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$"
+
+
+def frame(payload):
+    """hbb_common's BytesCodec: the length, shifted left 2, little-endian, low bits = header size - 1."""
+    n = len(payload)
+    for size in range(1, 5):
+        if n < 1 << (8 * size - 2):
+            return ((n << 2) | (size - 1)).to_bytes(size, "little") + payload
+    raise ValueError("frame too big")
+
+
+def read_frame(sock):
+    def exactly(n):
+        buf = b""
+        while len(buf) < n:
+            chunk = sock.recv(n - len(buf))
+            if not chunk:
+                raise EOFError
+            buf += chunk
+        return buf
+    first = exactly(1)
+    size = (first[0] & 3) + 1
+    head = first + exactly(size - 1)
+    return exactly(int.from_bytes(head, "little") >> 2)
+
+
+def ipc_path(postfix=""):
+    return f"/tmp/{APP}-{os.getuid()}/ipc{postfix}"
+
+
+def ipc_call(data):
+    """One request to the Target's main IPC (what Settings and `--option` use), and its answer."""
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(10)
+        s.connect(ipc_path())
+        s.sendall(frame(json.dumps(data).encode()))
+        return json.loads(read_frame(s))
+
+
+class FakeConnectionManager:
+    """Listens where the Target's connection-manager window does (its `_cm` IPC socket), so the
+    Target connects here instead of starting one, and keeps what it is told. A session's window is
+    its `Login` message: that is the server's own record of a window to show."""
+
+    def __init__(self):
+        self.path = ipc_path("_cm")
+        if os.path.exists(self.path):
+            os.unlink(self.path)
+        self.server = socket.socket(socket.AF_UNIX)
+        self.server.bind(self.path)
+        self.server.listen()
+        self.seen = []
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self):
+        while True:
+            try:
+                conn, _ = self.server.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._read, args=(conn,), daemon=True).start()
+
+    def _read(self, conn):
+        with conn:
+            while True:
+                try:
+                    self.seen.append(json.loads(read_frame(conn)))
+                except (EOFError, OSError, ValueError):
+                    return
+
+    def logins(self):
+        return [d["c"] for d in list(self.seen) if d.get("t") == "Login"]
+
+    def stop(self):
+        self.server.close()
+        if os.path.exists(self.path):
+            os.unlink(self.path)
+
+
 @unittest.skipUnless(sys.platform == "darwin", "Mac harness; Windows is ticket 08")
 class HeadlessOn(unittest.TestCase):
     @classmethod
@@ -270,8 +376,9 @@ class HeadlessOn(unittest.TestCase):
         self.assertEqual(r.returncode, 125, r.stderr)
         self.assertEqual(r.stdout, "")
         self.assertIn("localhost", r.stderr)
-        log = (pathlib.Path(self.target.home) / "server.log").read_text(errors="replace")
-        self.assertIn(f"headless tunnel refused: {other}", log)
+        line = next(l for l in log_lines(self.target) if l[2] == "tunnel" and l[3] == other)
+        self.assertTrue(line[4].startswith("refused: "), line)
+        self.assertIn("localhost", line[4])
 
     def test_unreachable_target_exits_127_fast(self):
         dead = f"{lan_address()}:{free_port()}"
@@ -300,6 +407,17 @@ class HeadlessOff(unittest.TestCase):
         self.assertEqual(r.returncode, 125, r.stderr)
         self.assertEqual(r.stdout, "")
         self.assertIn("Headless access", r.stderr)
+
+    def test_switch_off_refusal_is_in_the_command_log_with_the_reason(self):
+        ctl = Controller()
+        self.addCleanup(ctl.close)
+        ctl.remember(self.target.id, self.target.salt)
+        since = len(log_lines(self.target))
+        ctl.headless("exec", self.target.id, "--", "echo", "hi")
+        [line] = wait_for_lines(self.target, since)
+        self.assertRegex(line[0], ISO_TIME)
+        self.assertEqual(line[4], "refused: Headless access is off on this Target. Turn it on there: "
+                                  "Settings > Security > Advanced > Headless access.")
 
 
 @unittest.skipUnless(sys.platform == "darwin", "Mac harness; Windows is ticket 08")
@@ -390,11 +508,139 @@ class GetPut(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual((self.there / "Inbox/bundle.zip").read_text(), "new")
 
+    def test_each_move_is_in_the_command_log(self):
+        (self.here / "one.txt").write_bytes(b"12345")
+        since = len(log_lines(self.target))
+        r = self.move("put", str(self.here / "one.txt"), "~/logged.txt")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.move("get", "~/logged.txt", str(self.here / "two.txt"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.move("get", "~/not-logged.txt", str(self.here / "three.txt"))
+        self.assertEqual(r.returncode, 1, r.stderr)
+        put, got, failed = wait_for_lines(self.target, since, 3)
+        self.assertEqual([put[2], put[4]], ["put", "ok, 5 bytes"])
+        self.assertEqual([got[2], got[4]], ["get", "ok, 5 bytes"])
+        self.assertTrue(put[3].endswith("/logged.txt") and got[3] == put[3], (put, got))
+        self.assertEqual(failed[2], "get")
+        self.assertTrue(failed[3].endswith("/not-logged.txt"), failed)
+        self.assertTrue(failed[4].startswith("failed: "), failed)
+
     def test_a_missing_remote_path_fails_naming_it(self):
         r = self.move("get", "~/not-there.txt", str(self.here / "x"))
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertIn("not-there.txt: no such file or folder", r.stderr)
         self.assertFalse((self.here / "x").exists())
+
+
+@unittest.skipUnless(sys.platform == "darwin", "Mac harness; Windows is ticket 08")
+class QuietAndLogged(unittest.TestCase):
+    """Ticket 03: a headless session never asks for the connection-manager window, a screen
+    session still does, and every headless session and switch change is in the Command log."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.target = Target(headless=True)
+        cls.cm = FakeConnectionManager()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.cm.stop()
+        cls.target.stop()
+
+    def setUp(self):
+        self.ctl = Controller()
+        self.addCleanup(self.ctl.close)
+        self.ctl.remember(self.target.id, self.target.salt)
+
+    def test_a_headless_exec_registers_no_connection_manager_window(self):
+        r = self.ctl.headless("exec", self.target.id, "--", "echo", "hi")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        time.sleep(2)  # what a window would have been told by now
+        self.assertEqual(self.cm.logins(), [])
+        self.assertEqual(self.cm.seen, [])
+
+    def test_a_headless_tunnel_registers_no_window_and_is_logged_when_open(self):
+        web = WebServer()
+        self.addCleanup(web.stop)
+        since = len(log_lines(self.target))
+        proc = self.ctl.start("tunnel", self.target.id, str(web.port))
+        self.addCleanup(proc.communicate)
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        self.assertEqual(fetch(int(first_line(proc))), WebServer.BODY)
+        self.assertEqual(stop(proc), 0)
+        [line] = wait_for_lines(self.target, since)
+        self.assertEqual(line[2:], ["tunnel", f"localhost:{web.port}", "opened"])
+        self.assertEqual(self.cm.logins(), [])
+
+    def test_a_screen_session_still_registers_the_window(self):
+        # The test build's knob (build-bin.sh): this Controller logs in without the headless mark,
+        # as the Desk app's own windows do.
+        env = {**os.environ, "HOME": self.ctl.home, "BORING_HEADLESS_TEST_SCREEN": "1"}
+        since = len(log_lines(self.target))
+        subprocess.run([BIN, "--headless", "exec", self.target.id, "--", "echo", "hi"], env=env,
+                       capture_output=True, timeout=60, cwd=self.ctl.home)
+        deadline = time.time() + 10
+        while not self.cm.logins() and time.time() < deadline:
+            time.sleep(0.1)
+        [login] = self.cm.logins()
+        self.assertTrue(login["authorized"], login)
+        self.assertEqual(log_lines(self.target)[since:], [])  # not a headless session: not logged
+        self.cm.seen.clear()
+
+    def test_each_exec_writes_one_line_with_time_controller_verb_command_exit_code(self):
+        since = len(log_lines(self.target))
+        r = self.ctl.headless("exec", self.target.id, "--", "sh", "-c", "exit 3")
+        self.assertEqual(r.returncode, 3, r.stderr)
+        [line] = wait_for_lines(self.target, since)
+        self.assertEqual(len(line), 5, line)
+        self.assertRegex(line[0], ISO_TIME)
+        self.assertRegex(line[1], r"\S.* \(\S+\)$")  # "<name> (<id>)"
+        self.assertEqual(line[2:], ["exec", "sh -c 'exit 3'", "exit 3"])
+        time.sleep(1)
+        self.assertEqual(len(log_lines(self.target)), since + 1)  # one line, not one per message
+
+    def test_a_wrong_saved_password_is_refused_and_logged(self):
+        ctl = Controller()
+        self.addCleanup(ctl.close)
+        ctl.remember(self.target.id, "not-the-salt")
+        since = len(log_lines(self.target))
+        r = ctl.headless("exec", self.target.id, "--", "echo", "hi")
+        self.assertEqual(r.returncode, 126, r.stderr)
+        [line] = wait_for_lines(self.target, since)
+        self.assertTrue(line[4].startswith("refused: "), line)
+        self.assertIn("password", line[4].lower())
+
+    def test_switching_headless_access_off_and_on_writes_a_line_each(self):
+        options = ipc_call({"t": "Options", "c": None})["c"]
+        since = len(log_lines(self.target))
+        ipc_call({"t": "Options", "c": {**options, "enable-headless": "N"}})
+        ipc_call({"t": "Options", "c": {**options, "enable-headless": "Y"}})
+        ipc_call({"t": "Options", "c": {**options, "enable-headless": "Y"}})  # no change: no line
+        off, on = wait_for_lines(self.target, since, 2)
+        self.assertRegex(off[0], ISO_TIME)
+        self.assertEqual(off[2:], ["switch", "Headless access", "off"])
+        self.assertEqual(on[2:], ["switch", "Headless access", "on"])
+        time.sleep(1)
+        self.assertEqual(len(log_lines(self.target)), since + 2)
+
+
+class CommandLogFile(unittest.TestCase):
+    """src/headless/command_log.rs is std only: its #[test]s (line format, rotation at a small cap)
+    run with plain rustc, like file_errors.rs."""
+
+    def test_the_rust_unit_tests_pass(self):
+        rustc = shutil.which("rustc")
+        if not rustc:
+            self.skipTest("no rustc here")
+        out = tempfile.mkdtemp(prefix="bh-cl-")
+        self.addCleanup(shutil.rmtree, out, True)
+        src = HERE.parent.parent / "src/headless/command_log.rs"
+        build = subprocess.run([rustc, "--edition", "2021", "--test", str(src), "-o", f"{out}/t"],
+                               capture_output=True, text=True)
+        self.assertEqual(build.returncode, 0, build.stderr)
+        run = subprocess.run([f"{out}/t"], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertNotIn("running 0 tests", run.stdout)
 
 
 class FileErrorWording(unittest.TestCase):

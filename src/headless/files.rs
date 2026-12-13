@@ -22,7 +22,6 @@ use std::{
 };
 
 use base::{fs, message_proto::*};
-use hbb_common::log;
 
 pub use super::file_errors::{explain, is_not_found};
 
@@ -35,10 +34,9 @@ pub const ALL: i32 = -1;
 
 const ON_MAC: bool = cfg!(target_os = "macos");
 
-/// The Command log's entry for one get or put (ticket 03 points this at the Command log file; for
-/// now it is the app log).
+/// The Command log's entry for one get or put (ticket 03).
 pub fn log_move(controller: &str, verb: &str, path: &str, bytes: u64, result: &str) {
-    log::info!("headless {verb} by {controller}: {path}, {bytes} bytes, {result}");
+    super::record::write(controller, verb, path, &format!("{result}, {bytes} bytes"));
 }
 
 /// `~` or `~/...` is this user's home: the Target's logged-in user, the one its server runs as.
