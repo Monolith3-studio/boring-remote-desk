@@ -4879,6 +4879,19 @@ PATCHES += [
      "a headless session's get/put skips the connection manager (1.9.0)"),
 ]
 
+# The boring-remote command (ticket 10): on a Mac, every start of the window or the --server agent
+# writes ~/.local/bin/boring-remote (src/headless/wrapper.rs), as the logged-in user. No admin prompt,
+# and an Update restarts the agent from the new bundle, which rewrites it. Right after the crash hook,
+# so logging is up; beside t20's line, not inside it.
+HEADLESS_WRAPPER = (
+    "    // boring-remote (1.9.0, ADR 0006): the boring-remote command on PATH (src/headless/wrapper.rs).\n"
+    "    #[cfg(target_os = \"macos\")]\n"
+    "    crate::headless::wrapper::on_start(&args);\n")
+PATCHES += [
+    ("src/core_main.rs", T20_HOOK_CORE, T20_HOOK_CORE + HEADLESS_WRAPPER,
+     "the window and the agent write the boring-remote command (1.9.0)"),
+]
+
 # Settings switch (ticket 07): Settings > Security > Advanced > Headless access (for scripts), and on
 # a Mac its Full Disk Access step (flutter/lib/desktop/kit/headless.dart). It sets enable-headless
 # through the normal option path (Data::Options to the service), which a remote screen session
@@ -5108,6 +5121,7 @@ ONCE = {
     "a headless login is refused while Headless access is off (1.9.0)",
     "a headless session runs commands (1.9.0)",
     "a headless session's PeerInfo says the Target serves it (1.9.0)",
+    "the window and the agent write the boring-remote command (1.9.0)",
     "a headless run gets its session's stdin (1.9.0)",
     "a headless session holds its own get/put (1.9.0)",
     "a headless session starts with no get/put (1.9.0)",

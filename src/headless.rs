@@ -11,6 +11,8 @@ pub mod files;
 pub mod record;
 pub mod target;
 mod transfer;
+#[cfg(target_os = "macos")]
+pub mod wrapper;
 
 use hbb_common::config::Config;
 
