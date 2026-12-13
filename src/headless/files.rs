@@ -376,15 +376,16 @@ impl Worker {
             }
             Err(why) => return self.refuse(&why),
         };
+        // A login with nobody logged in is refused (target::refusal); this never moves as root.
         #[cfg(not(windows))]
-        {
-            self.home = hbb_common::config::Config::get_home();
+        match super::target::logged_in_user() {
+            Some(_) => self.home = hbb_common::config::Config::get_home(),
+            None => return self.refuse(super::NO_USER_ERROR),
         }
         self.run();
     }
 
     /// Answers every move with `why`, as a failed one.
-    #[cfg(windows)]
     fn refuse(mut self, why: &str) {
         while let Ok(msg) = self.rx.recv() {
             let Some(message::Union::FileAction(fa)) = msg.union else {

@@ -388,7 +388,8 @@ fn serves_headless(pi: &PeerInfo) -> bool {
 }
 
 fn login_error(target: &str, err: &str) -> Failure {
-    let code = if err == super::OFF_ERROR || err == super::target::tunnel::LOCAL_ONLY {
+    let refused = [super::OFF_ERROR, super::NO_USER_ERROR, super::KIND_ERROR, super::target::tunnel::LOCAL_ONLY];
+    let code = if refused.contains(&err) {
         EXIT_REFUSED
     } else if err == LOGIN_MSG_OFFLINE {
         EXIT_OFFLINE

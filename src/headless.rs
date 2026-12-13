@@ -28,6 +28,9 @@ pub const PEER_FLAG: &str = "boring_headless";
 pub const OFF_ERROR: &str =
     "Headless access is off on this Target. Turn it on there: Settings > Security > Advanced > Headless access.";
 
+/// The Target's answer to a headless login that is neither a command or file move nor a tunnel.
+pub const KIND_ERROR: &str = "Headless access runs commands, moves files and opens tunnels, nothing else.";
+
 /// The Target's answer to a run with nobody logged in: there is no user to run as (never root).
 pub const NO_USER_ERROR: &str = "Nobody is logged in on this Target, so there is no user to run the command as. \
      Log a user in (a planned reboot with automatic login does it), then try again.";

@@ -46,6 +46,13 @@ if cli.read_text().count(mark) != 1:
     sys.exit(f"build-bin: {mark!r} not found once in {cli}")
 cli.write_text(cli.read_text().replace(
     mark, 'lc.boring_headless = std::env::var_os("BORING_HEADLESS_TEST_SCREEN").is_none();'))
+# BORING_HEADLESS_TEST_NO_USER set makes the Target see nobody logged in, as at the login window.
+target = root / "src/headless/target.rs"
+sig = "fn logged_in_user() -> Option<User> {\n"
+if target.read_text().count(sig) != 1:
+    sys.exit(f"build-bin: {sig!r} not found once in {target}")
+target.write_text(target.read_text().replace(
+    sig, sig + '    if std::env::var_os("BORING_HEADLESS_TEST_NO_USER").is_some() {\n        return None;\n    }\n'))
 PY
 # build.rs writes src/version.rs into the copy; --delete must leave it.
 rsync -rlp --checksum --delete --exclude /src/version.rs "$STAGE/" "$SRC/"

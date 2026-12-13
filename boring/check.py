@@ -3065,15 +3065,20 @@ def headless_checks(c):
         ("src/core_main.rs", "std::process::exit(crate::headless::cli::main(&args[1..]));"),
         ("src/client.rs", "pub boring_headless: bool,"),
         ("src/client.rs", "lr.boring_headless = self.boring_headless;"),
-        ("src/server/connection.rs", "crate::headless::target::refusal(&lr)"),
+        ("src/server/connection.rs", "crate::headless::target::refusal(&self.lr)"),
         ("src/server/connection.rs", "if let Some(message::Union::BoringHeadlessRun(run)) = &msg.union {"),
         ("src/server/connection.rs", "platform_additions.insert(crate::headless::PEER_FLAG.into(), json!(true));"),
     ]
     missing = [f"{rel}: {needle}" for rel, needle in hooks if needle not in c.read(rel)]
-    refuse, password = conn.find("crate::headless::target::refusal(&lr)"), conn.find("self.validate_password(")
-    if not 0 <= refuse < password:
-        missing.append("connection.rs: the switch is checked before the password")
-    c.fact("headless access hooks landed; the switch is checked before the password (1.9.0)",
+    # Every way in (a password, Allow, switching sides) ends in send_logon_response_and_keep_alive:
+    # the refusal is there, before the session is let in, and nowhere a password hasn't been checked.
+    admit = conn.find("async fn send_logon_response_and_keep_alive(&mut self) -> bool {")
+    refuse = conn.find("crate::headless::target::refusal(&self.lr)")
+    if not (0 <= admit < refuse < conn.find("self.authorized = true;", admit) < conn.find("\n    }\n", admit)):
+        missing.append("connection.rs: the refusal is where every login is let in, before it is")
+    if conn.count("crate::headless::target::refusal(") != 1:
+        missing.append("connection.rs: a headless refusal ahead of the password")
+    c.fact("headless access hooks landed; a headless login is refused where every login is let in (1.9.0)",
            not missing, "; ".join(missing))
     c.fact("headless access messages are the pinned ones (1.9.0)", headless_proto_lines() == HEADLESS_PROTO_LINES,
            str(headless_proto_lines()))
@@ -3156,7 +3161,6 @@ def headless_quiet_checks(c):
         (conn, "crate::headless::record::refused(&self.lr, &err.to_string());"),
         (conn, "crate::headless::record::exec_started(self.inner.id(), &self.lr, run);"),
         (conn, "crate::headless::record::exec_finished(self.id, exit);"),
-        (c.read("src/headless/target.rs"), "super::record::refused(lr, super::OFF_ERROR);"),
         (c.read("src/headless/target/tunnel.rs"), "crate::headless::record::write(controller, \"tunnel\""),
         (c.read("src/headless/files.rs"), "super::record::write(controller, verb, path"),
     ]

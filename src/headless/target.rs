@@ -18,15 +18,29 @@ pub mod as_user;
 pub mod tunnel;
 
 #[cfg(windows)]
-use as_user::{console_user as logged_in_user, User};
+pub use as_user::{console_user as logged_in_user, User};
 
-/// Why this login can't be a headless session here, or None to carry on with the usual login.
+/// Why this headless login can't go on, or None to let it in. Asked where every login is let in,
+/// after its password (rebrand HEADLESS_ADMIT; switching sides too), so a caller without the
+/// password learns nothing about the switch, and a wrong password counts toward the lockout.
 pub fn refusal(lr: &LoginRequest) -> Option<&'static str> {
-    if lr.boring_headless && !super::enabled() {
-        super::record::refused(lr, super::OFF_ERROR);
+    if !lr.boring_headless {
+        return None;
+    }
+    refusal_of(&lr.union, super::enabled(), logged_in_user().is_some())
+}
+
+/// A headless session is a command or file move (a file-transfer login) or a tunnel, never a
+/// screen, terminal or camera; it needs the switch on and someone logged in to act as.
+fn refusal_of(kind: &Option<login_request::Union>, on: bool, someone: bool) -> Option<&'static str> {
+    use login_request::Union;
+    if !matches!(kind, Some(Union::FileTransfer(_) | Union::PortForward(_))) {
+        return Some(super::KIND_ERROR);
+    }
+    if !on {
         return Some(super::OFF_ERROR);
     }
-    None
+    (!someone).then_some(super::NO_USER_ERROR)
 }
 
 /// Runs `run` on its own thread; every message for the Controller goes through `send`, the
@@ -81,12 +95,14 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// The user this Mac's `--server` runs as: the logged-in one.
 #[cfg(not(windows))]
-struct User;
+pub struct User;
 
-/// The logged-in user to run as, or None with nobody logged in.
+/// Who headless work acts as, or None. A Mac's server already is the logged-in user, except at the
+/// login window, where its agent runs as root: then there is no one, never root.
 #[cfg(not(windows))]
-fn logged_in_user() -> Option<User> {
-    (!crate::platform::is_prelogin()).then_some(User)
+pub fn logged_in_user() -> Option<User> {
+    let root = unsafe { hbb_common::libc::geteuid() } == 0;
+    (!root && !crate::platform::is_prelogin()).then_some(User)
 }
 
 /// Runs as the logged-in user. With nobody logged in there is no one to run as, so the run is
@@ -273,6 +289,24 @@ mod tests {
     #[cfg(not(windows))]
     fn this_user() -> User {
         User
+    }
+
+    #[test]
+    fn a_headless_login_is_a_command_file_move_or_tunnel_only() {
+        use login_request::Union;
+        let refused = |kind: Option<Union>| refusal_of(&kind, true, true);
+        assert_eq!(refused(Some(Union::FileTransfer(Default::default()))), None);
+        assert_eq!(refused(Some(Union::PortForward(Default::default()))), None);
+        for kind in [None, Some(Union::Terminal(Default::default())), Some(Union::ViewCamera(Default::default()))] {
+            assert_eq!(refused(kind), Some(crate::headless::KIND_ERROR));
+        }
+    }
+
+    #[test]
+    fn a_headless_login_needs_the_switch_on_and_someone_logged_in() {
+        let ft = Some(login_request::Union::FileTransfer(Default::default()));
+        assert_eq!(refusal_of(&ft, false, true), Some(crate::headless::OFF_ERROR));
+        assert_eq!(refusal_of(&ft, true, false), Some(crate::headless::NO_USER_ERROR));
     }
 
     #[test]

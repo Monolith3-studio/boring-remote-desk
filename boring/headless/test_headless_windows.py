@@ -586,7 +586,8 @@ class WindowsHeadlessOff(WindowsCase):
 @unittest.skipUnless(sys.platform == "win32", "Windows build PC harness")
 class WindowsNobodyLoggedIn(WindowsCase):
     """The test build's BORING_HEADLESS_TEST_NO_USER makes the Target see no console user, as at
-    the sign-in screen after a reboot: nothing runs or moves, and nothing as SYSTEM."""
+    the sign-in screen after a reboot: every verb is refused at login, so nothing runs, moves or
+    tunnels, and nothing as SYSTEM."""
     target_env = {"BORING_HEADLESS_TEST_NO_USER": "1"}
 
     def test_exec_is_refused_125_asking_for_a_logged_in_user_and_logged(self):
@@ -595,21 +596,23 @@ class WindowsNobodyLoggedIn(WindowsCase):
         self.assertEqual((r.returncode, r.stdout), (125, ""), r.stderr)
         self.assertIn("Nobody is logged in", r.stderr)
         [line] = wait_for_lines(self.target, since)
-        self.assertEqual(line[2], "exec")
+        self.assertEqual(line[2], "login")
         self.assertTrue(line[4].startswith("refused: Nobody is logged in"), line)
 
-    def test_get_and_put_are_refused_too(self):
+    def test_get_put_and_tunnel_are_refused_too(self):
         here = pathlib.Path(tempfile.mkdtemp(prefix="bh-files-"))
         self.addCleanup(shutil.rmtree, here, True)
         (self.target.home / "x.txt").write_text("x")
         r = self.ctl.headless("get", self.target.id, str(self.target.home / "x.txt"), str(here / "x.txt"))
-        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(r.returncode, 125, r.stderr)
         self.assertIn("Nobody is logged in", r.stderr)
         self.assertFalse((here / "x.txt").exists())
         r = self.ctl.headless("put", self.target.id, str(self.target.home / "x.txt"), str(self.target.home / "y.txt"))
-        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(r.returncode, 125, r.stderr)
         self.assertIn("Nobody is logged in", r.stderr)
         self.assertFalse((self.target.home / "y.txt").exists())
+        r = self.ctl.headless("tunnel", self.target.id, str(free_port()))
+        self.assertEqual((r.returncode, r.stdout), (125, ""), r.stderr)
 
 
 @unittest.skipUnless(sys.platform == "win32", "Windows build PC harness")

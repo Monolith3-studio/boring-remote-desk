@@ -4775,18 +4775,19 @@ HEADLESS_LC_FIELD = ("    /// boring-remote (1.9.0, ADR 0006): this login is a h
 _LOGIN_BUILT = ("        let mut msg_out = Message::new();\n"
                 "        msg_out.set_login_request(lr);\n")
 HEADLESS_LR = "        lr.boring_headless = self.boring_headless; // boring-remote (1.9.0, ADR 0006)\n"
-# After ticket 06's wait-on-Allow check and the scope check (their patches own the lines above).
-_LOGIN_HANDLE = ("            self.awaiting_2fa = false;\n"
-                 "            self.handle_login_request_without_validation(&lr).await;\n")
-HEADLESS_REFUSE = (
-    "            // boring-remote (1.9.0, ADR 0006): a headless login with Headless access off (or one\n"
-    "            // this Target can't serve) is refused before its password is checked.\n"
-    "            #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
-    "            if let Some(why) = crate::headless::target::refusal(&lr) {\n"
-    "                self.send_login_error(why).await;\n"
-    "                sleep(1.).await;\n"
-    "                return false;\n"
-    "            }\n")
+# Every way into a session ends in send_logon_response_and_keep_alive (a password, Allow, switching
+# sides): a headless login is refused there, after its password and before it is let in, beside t04's
+# always-ask gate. So a caller without the password learns nothing about the switch, a wrong password
+# counts toward the lockout like any other, and switching sides can't open a headless session.
+HEADLESS_ADMIT = (
+    "        // boring-remote (1.9.0, ADR 0006): a headless login gets in only as a command, file move\n"
+    "        // or tunnel, with Headless access on and someone logged in (src/headless/target.rs).\n"
+    "        #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+    "        if let Some(why) = crate::headless::target::refusal(&self.lr) {\n"
+    "            self.send_login_error(why).await;\n"
+    "            sleep(1.).await;\n"
+    "            return false;\n"
+    "        }\n")
 _SCOPE_CHECK = ("            if let Some(message) = self.authorized_scope_violation(&msg) {\n"
                 "                return self.handle_authorized_scope_violation(message).await;\n"
                 "            }\n")
@@ -4817,8 +4818,8 @@ PATCHES += HEADLESS_PROTO + [
      "--headless <verb> runs before anything else starts (1.9.0)"),
     ("src/client.rs", _LINK_IDS, _LINK_IDS + HEADLESS_LC_FIELD, "the login config knows a headless session (1.9.0)"),
     ("src/client.rs", _LOGIN_BUILT, HEADLESS_LR + _LOGIN_BUILT, "a headless login says so (1.9.0)"),
-    ("src/server/connection.rs", _LOGIN_HANDLE, HEADLESS_REFUSE + _LOGIN_HANDLE,
-     "a headless login is refused while Headless access is off (1.9.0)"),
+    ("src/server/connection.rs", T04_ALWAYS_ASK_GATE, T04_ALWAYS_ASK_GATE + HEADLESS_ADMIT,
+     "a headless login is refused where every login is let in (1.9.0)"),
     ("src/server/connection.rs", _SCOPE_CHECK, HEADLESS_ON_MESSAGE + _SCOPE_CHECK,
      "a headless session runs commands (1.9.0)"),
     ("src/server/connection.rs", _ADDITIONS_DONE, HEADLESS_PEER_FLAG + _ADDITIONS_DONE,
@@ -5142,7 +5143,7 @@ ONCE = {
     "a headless tunnel reaches the Target's own localhost only (1.9.0)",
     "--headless <verb> runs before anything else starts (1.9.0)",
     "a headless login says so (1.9.0)",
-    "a headless login is refused while Headless access is off (1.9.0)",
+    "a headless login is refused where every login is let in (1.9.0)",
     "a headless session runs commands (1.9.0)",
     "a headless session's PeerInfo says the Target serves it (1.9.0)",
     "the window and the agent write the boring-remote command (1.9.0)",

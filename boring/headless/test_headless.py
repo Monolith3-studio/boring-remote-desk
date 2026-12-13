@@ -76,7 +76,7 @@ def free_port():
 class Target:
     """A Desk app --server with its own HOME; the password is stored the legacy plain way it reads."""
 
-    def __init__(self, headless):
+    def __init__(self, headless, env=None):
         self.home = tempfile.mkdtemp(prefix="bh-target-")
         self.port = free_port()
         self.id = f"{lan_address()}:{self.port}"
@@ -89,7 +89,7 @@ class Target:
             options["enable-headless"] = "Y"
         (d / f"{APP}2.toml").write_text("[options]\n" + "".join(f"{k} = {toml_str(v)}\n" for k, v in options.items()))
         self.log = open(pathlib.Path(self.home) / "server.log", "w")
-        self.proc = subprocess.Popen([BIN, "--server"], env={**os.environ, "HOME": self.home},
+        self.proc = subprocess.Popen([BIN, "--server"], env={**os.environ, "HOME": self.home, **(env or {})},
                                      stdout=self.log, stderr=subprocess.STDOUT, cwd=self.home)
         deadline = time.time() + 30
         while time.time() < deadline:
@@ -593,6 +593,16 @@ class HeadlessOff(unittest.TestCase):
         self.assertEqual(r.stdout, "")
         self.assertIn("Headless access", r.stderr)
 
+    def test_switch_off_with_a_wrong_password_is_a_wrong_password_not_the_switch(self):
+        """Only a caller with the password learns the switch is off (review S6): anyone else gets
+        the usual wrong-password answer, which counts toward the lockout."""
+        ctl = Controller()
+        self.addCleanup(ctl.close)
+        ctl.remember(self.target.id, "not-the-salt")
+        r = ctl.headless("exec", self.target.id, "--", "echo", "hi")
+        self.assertEqual(r.returncode, 126, r.stderr)
+        self.assertNotIn("Headless access", r.stderr)
+
     def test_switch_off_refusal_is_in_the_command_log_with_the_reason(self):
         ctl = Controller()
         self.addCleanup(ctl.close)
@@ -603,6 +613,43 @@ class HeadlessOff(unittest.TestCase):
         self.assertRegex(line[0], ISO_TIME)
         self.assertEqual(line[4], "refused: Headless access is off on this Target. Turn it on there: "
                                   "Settings > Security > Advanced > Headless access.")
+
+
+@unittest.skipUnless(sys.platform == "darwin", "Mac harness; Windows is ticket 08")
+class NobodyLoggedIn(unittest.TestCase):
+    """The test build's BORING_HEADLESS_TEST_NO_USER makes the Target see nobody logged in, as a
+    Mac's login window does (its agent runs as root there): every verb is refused at login, so
+    nothing runs, moves or tunnels as root (review S1)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.target = Target(headless=True, env={"BORING_HEADLESS_TEST_NO_USER": "1"})
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.target.stop()
+
+    def setUp(self):
+        self.ctl = Controller()
+        self.addCleanup(self.ctl.close)
+        self.ctl.remember(self.target.id, self.target.salt)
+
+    def refused(self, *args):
+        r = self.ctl.headless(*args)
+        self.assertEqual((r.returncode, r.stdout), (125, ""), r.stderr)
+        self.assertIn("Nobody is logged in", r.stderr)
+
+    def test_exec_get_put_and_tunnel_are_all_refused_125(self):
+        here = pathlib.Path(tempfile.mkdtemp(prefix="bh-files-"))
+        self.addCleanup(shutil.rmtree, here, True)
+        there = pathlib.Path(self.target.home)
+        (there / "x.txt").write_text("x")
+        self.refused("exec", self.target.id, "--", "echo", "hi")
+        self.refused("get", self.target.id, str(there / "x.txt"), str(here / "x.txt"))
+        self.assertFalse((here / "x.txt").exists())
+        self.refused("put", self.target.id, str(there / "x.txt"), str(there / "y.txt"))
+        self.assertFalse((there / "y.txt").exists())
+        self.refused("tunnel", self.target.id, str(free_port()))
 
 
 @unittest.skipUnless(sys.platform == "darwin", "Mac harness; Windows is ticket 08")
