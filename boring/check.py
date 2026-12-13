@@ -3111,6 +3111,26 @@ def headless_tunnel_checks(c):
            and "pub const LOCAL_ONLY" in c.read("src/headless/target/tunnel.rs"))
 
 
+def headless_settings_checks(c):
+    """1.9.0 ticket 07: the Headless access switch sits in Security behind its lock, reads `== 'Y'`, sets
+    the option through the normal path, and a remote screen session may flip it (spec story 2)."""
+    page = c.read(rebrand.SETTINGS)
+    safety = page[page.find("class _SafetyState"):page.find("class _Network extends")]
+    needles = ["HeadlessAccessSection(",
+               "on: bind.mainGetOptionSync(key: kOptionEnableHeadless) == 'Y',",
+               "onChanged: (on) => bind.mainSetOption(key: kOptionEnableHeadless, value: on ? 'Y' : 'N'),",
+               "locked: locked,"]
+    kit = c.read("flutter/lib/desktop/kit/headless.dart")
+    lock = c.read("src/password_lock.rs")
+    pinned = lock[lock.find("pub const SECURITY_OPTIONS"):]
+    pinned = pinned[:pinned.find("];")]
+    missing = [n for n in needles if n not in safety]
+    c.fact("Settings > Security has the Headless access switch, locked with the rest (1.9.0)",
+           not missing and "const kOptionEnableHeadless = 'enable-headless';" in kit, "; ".join(missing))
+    c.fact("a remote screen session can flip Headless access (not a pinned security option) (1.9.0)",
+           bool(pinned) and "enable-headless" not in pinned and "OPTION_ENABLE_HEADLESS" not in pinned, pinned[-200:])
+
+
 def run_checks(root):
     c = Check(root)
     workflow_guard(c)
@@ -3323,6 +3343,7 @@ def run_checks(root):
     headless_exec_checks(c)  # 1.9.0 ticket 02
     headless_files_check(c)  # 1.9.0 get/put (ticket 05)
     headless_tunnel_checks(c)  # 1.9.0, ticket 04
+    headless_settings_checks(c)  # 1.9.0, ticket 07
 
     # protocol: every .proto in the tree is upstream's, byte for byte, except our pinned additions
     c.fact("protocol files are upstream's plus our LoginRequest fields and headless messages (boring/protocol.sha256)",

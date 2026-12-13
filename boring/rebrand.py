@@ -4879,6 +4879,36 @@ PATCHES += [
      "a headless session's get/put skips the connection manager (1.9.0)"),
 ]
 
+# Settings switch (ticket 07): Settings > Security > Advanced > Headless access (for scripts), and on
+# a Mac its Full Disk Access step (flutter/lib/desktop/kit/headless.dart). It sets enable-headless
+# through the normal option path (Data::Options to the service), which a remote screen session
+# can use too: it's not one of password_lock's SECURITY_OPTIONS.
+HEADLESS_SETTINGS = (
+    "                // boring-remote (1.9.0 t07): Advanced > Headless access, behind the same lock.\n"
+    "                Row(children: [\n"
+    "                  Flexible(\n"
+    "                    child: SizedBox(\n"
+    "                      width: _kCardFixedWidth,\n"
+    "                      child: HeadlessAccessSection(\n"
+    "                        on: bind.mainGetOptionSync(key: kOptionEnableHeadless) == 'Y',\n"
+    "                        onChanged: (on) => bind.mainSetOption(key: kOptionEnableHeadless, value: on ? 'Y' : 'N'),\n"
+    "                        locked: locked,\n"
+    "                        fullDiskAccess: isMacOS ? fullDiskAccessGranted : null,\n"
+    "                        openFullDiskAccess: () => launchUrlString(kFullDiskAccessPane),\n"
+    "                      ),\n"
+    "                    ).marginOnly(left: _kCardLeftMargin + _kContentHMargin, top: 15),\n"
+    "                  ),\n"
+    "                ]),\n")
+_SAFETY_MORE = "                more(context),\n              ]),\n"
+_SERVER_MODEL_IMPORT = "import 'package:flutter_hbb/models/server_model.dart';\n"
+PATCHES += [
+    (SETTINGS, _SERVER_MODEL_IMPORT,
+     _SERVER_MODEL_IMPORT + "import 'package:flutter_hbb/desktop/kit/headless.dart'; // boring-remote (1.9.0 t07)\n",
+     "Headless access switch import (1.9.0)"),
+    (SETTINGS, _SAFETY_MORE, "                more(context),\n" + HEADLESS_SETTINGS + "              ]),\n",
+     "Security > Advanced > Headless access switch (1.9.0)"),
+]
+
 # Headless tunnel (ticket 04): a headless port-forward login reaches the Target's own localhost
 # only; a screen session's keeps upstream's any-host behavior (src/headless/target/tunnel.rs).
 _PF_TARGET = "                    let (addr, _is_rdp) = Self::normalize_port_forward_target(&mut pf);\n"
@@ -5008,6 +5038,7 @@ ONCE = {
     "a headless session holds its own get/put (1.9.0)",
     "a headless session starts with no get/put (1.9.0)",
     "a headless session's get/put skips the connection manager (1.9.0)",
+    "Security > Advanced > Headless access switch (1.9.0)",
     "macOS and Windows tray Quit never uninstalls the service (1.8.2, 1.8.3)",
     "macOS Remote access off never uninstalls the service (1.8.2)",
     "Windows Remote access off never uninstalls the service (1.8.3)",
