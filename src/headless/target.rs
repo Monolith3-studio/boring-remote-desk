@@ -4,8 +4,12 @@
 //! that user; a Windows one acts as the console user (as_user.rs).
 
 use std::{
-    io::{Read, Write},
-    sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError, Weak},
+    collections::VecDeque,
+    io::{self, Read, Write},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        mpsc, Arc, Mutex, MutexGuard, PoisonError, Weak,
+    },
     time::Duration,
 };
 #[cfg(not(windows))]
@@ -102,10 +106,28 @@ const BUSY: &str = "This session is already running a command.";
 /// A command [`start`] began. Dropping it (the session ended) kills it if it still runs.
 struct Running {
     stop: mpsc::Sender<Stop>,
-    stdin: Option<mpsc::Sender<HeadlessInput>>,
+    stdin: Option<Stdin>,
     /// Gone once the run's thread has ended.
     on: Weak<()>,
 }
+
+/// The Controller's stdin on its way to the command, and how much of it waits.
+struct Stdin {
+    tx: mpsc::Sender<HeadlessInput>,
+    waiting: Arc<AtomicUsize>,
+}
+
+/// How much of the Controller's stdin may wait on the Target for the command to read it. Nothing in
+/// the protocol slows a Controller's stdin down, so past this the command is stopped.
+const STDIN_WAITING: usize = 64 << 20;
+
+/// What the Controller sees on stderr when its stdin piled up.
+const STDIN_UNREAD: &str =
+    "boring-remote: stopped: the command wasn't reading its stdin (64 MiB were waiting on the Target)\n";
+
+/// Output the connection may hold for the Controller before a pump waits: the command then blocks
+/// on its own pipe, as it would writing to a slow terminal.
+const OUTPUT_WAITING: usize = 64;
 
 impl Running {
     fn is_on(&self) -> bool {
@@ -115,8 +137,17 @@ impl Running {
     /// A chunk of the Controller's stdin. Never blocks the connection: a writer thread feeds the
     /// command (see [`feed`]).
     fn input(&self, input: HeadlessInput) {
-        if let Some(stdin) = &self.stdin {
-            stdin.send(input).ok();
+        let Some(stdin) = &self.stdin else {
+            return;
+        };
+        let n = input.data.len();
+        if stdin.waiting.fetch_add(n, Ordering::SeqCst) + n > STDIN_WAITING {
+            self.stop.send(Stop::StdinUnread).ok();
+            return;
+        }
+        if stdin.tx.send(input).is_err() {
+            // The command closed its stdin: the rest goes nowhere and waits for nothing.
+            stdin.waiting.fetch_sub(n, Ordering::SeqCst);
         }
     }
 }
@@ -133,6 +164,8 @@ enum Stop {
     Finished,
     /// The session is gone: kill it.
     SessionEnded,
+    /// Its stdin piled up past [`STDIN_WAITING`]: kill it.
+    StdinUnread,
 }
 
 /// How a run ended, for its HeadlessExit and its Command log line.
@@ -141,6 +174,18 @@ enum Ended {
     Itself,
     TimedOut,
     SessionEnded,
+    StdinUnread,
+}
+
+impl Ended {
+    /// Why the Target stopped it, for the Command log; None when it ended or timed out.
+    fn stopped(self) -> Option<&'static str> {
+        match self {
+            Ended::SessionEnded => Some("the session ended"),
+            Ended::StdinUnread => Some("its stdin wasn't being read"),
+            Ended::Itself | Ended::TimedOut => None,
+        }
+    }
 }
 
 /// Starts `run` on its own thread; every message for the Controller goes through `send`, its
@@ -151,7 +196,8 @@ fn start(controller: String, run: HeadlessRun, send: impl FnMut(Arc<Message>) + 
     let (stdin, feed) = match run.stdin {
         true => {
             let (tx, rx) = mpsc::channel();
-            (Some(tx), Some(rx))
+            let waiting = Arc::new(AtomicUsize::new(0));
+            (Some(Stdin { tx, waiting: waiting.clone() }), Some((rx, waiting)))
         }
         false => (None, None),
     };
@@ -165,7 +211,7 @@ fn start(controller: String, run: HeadlessRun, send: impl FnMut(Arc<Message>) + 
         let _on = on;
         let watch = Watch { stop, stops };
         let (exit, ended) = execute_as_user(logged_in_user(), &run.argv, timeout(&run), feed, watch, &send);
-        super::record::exec_ended(&controller, &run.argv, &exit, ended == Ended::SessionEnded);
+        super::record::exec_ended(&controller, &run.argv, &exit, ended.stopped());
         lock(&send)(Arc::new(exit_message(exit)));
     });
     running
@@ -187,6 +233,9 @@ struct Watch {
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+/// The Controller's stdin for the command, and the count of it still waiting.
+type Feed = (mpsc::Receiver<HeadlessInput>, Arc<AtomicUsize>);
 
 /// Where a run's messages go: the stdout and stderr pumps and the exit share it.
 type Sink = Arc<Mutex<Box<dyn FnMut(Arc<Message>) + Send>>>;
@@ -220,7 +269,7 @@ fn execute_as_user(
     user: Option<User>,
     argv: &[String],
     limit: Duration,
-    stdin: Option<mpsc::Receiver<HeadlessInput>>,
+    stdin: Option<Feed>,
     watch: Watch,
     send: &Sink,
 ) -> (HeadlessExit, Ended) {
@@ -239,7 +288,7 @@ fn execute(
     user: &User,
     argv: &[String],
     limit: Duration,
-    stdin: Option<mpsc::Receiver<HeadlessInput>>,
+    stdin: Option<Feed>,
     watch: Watch,
     send: &Sink,
 ) -> (HeadlessExit, Ended) {
@@ -294,10 +343,15 @@ fn execute(
     #[cfg(windows)]
     let kill = child.killer();
     let Watch { stop, stops } = watch;
+    let says = send.clone();
     let watchdog = std::thread::spawn(move || {
         let ended = match stops.recv_timeout(limit) {
             Ok(Stop::Finished) | Err(mpsc::RecvTimeoutError::Disconnected) => return Ended::Itself,
             Ok(Stop::SessionEnded) => Ended::SessionEnded,
+            Ok(Stop::StdinUnread) => {
+                output(&says, true, STDIN_UNREAD.as_bytes().to_vec());
+                Ended::StdinUnread
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => Ended::TimedOut,
         };
         kill();
@@ -329,36 +383,59 @@ fn execute(
 
 /// Writes the Controller's stdin into the command until eof, then closes it. A command that
 /// stops reading only stops this thread.
-fn feed(from: mpsc::Receiver<HeadlessInput>, mut to: impl Write + Send + 'static) {
+fn feed((from, waiting): Feed, mut to: impl Write + Send + 'static) {
     std::thread::spawn(move || {
         for input in from {
             if to.write_all(&input.data).is_err() || input.eof {
                 break;
             }
+            waiting.fetch_sub(input.data.len(), Ordering::SeqCst);
         }
     });
 }
 
+/// Streams one of the command's outputs to the Controller, at most [`OUTPUT_WAITING`] messages
+/// ahead of the connection: one the connection has sent is held by this pump alone again.
 fn pump(mut from: impl Read + Send + 'static, stderr: bool, send: Sink) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         let mut buf = vec![0u8; 32 * 1024];
+        let mut waiting = VecDeque::new();
         loop {
-            match from.read(&mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => output(&send, stderr, buf[..n].to_vec()),
+            let n = match from.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(err) => {
+                    let which = if stderr { "stderr" } else { "stdout" };
+                    output(&send, true, format!("boring-remote: lost the command's {which}: {err}\n").into_bytes());
+                    break;
+                }
+            };
+            waiting.push_back(output(&send, stderr, buf[..n].to_vec()));
+            loop {
+                while waiting.front().is_some_and(|m| Arc::strong_count(m) == 1) {
+                    waiting.pop_front();
+                }
+                if waiting.len() < OUTPUT_WAITING {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
             }
         }
     })
 }
 
-fn output(send: &Sink, stderr: bool, data: Vec<u8>) {
+/// Sends one output chunk; the message comes back so a pump can tell when it has gone out.
+fn output(send: &Sink, stderr: bool, data: Vec<u8>) -> Arc<Message> {
     let mut msg = Message::new();
     msg.set_boring_headless_output(HeadlessOutput {
         stderr,
         data: data.into(),
         ..Default::default()
     });
-    lock(send)(Arc::new(msg));
+    let msg = Arc::new(msg);
+    lock(send)(msg.clone());
+    msg
 }
 
 /// Kills the command and everything it started: its process group on a Mac (Windows: its Job,

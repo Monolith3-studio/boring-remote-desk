@@ -46,13 +46,14 @@ pub fn opened(lr: &LoginRequest, tunnel_to: &str, authorized: bool) {
 }
 
 /// A run's line, written by its own thread as it ends (target.rs).
-pub fn exec_ended(controller: &str, argv: &[String], exit: &HeadlessExit, session_ended: bool) {
+/// `stopped`: why the Target stopped it, when it did.
+pub fn exec_ended(controller: &str, argv: &[String], exit: &HeadlessExit, stopped: Option<&str>) {
     let result = if !exit.refused.is_empty() {
         format!("refused: {}", exit.refused)
     } else if exit.timed_out {
         format!("timed out, exit {}", exit.code)
-    } else if session_ended {
-        format!("stopped: the session ended, exit {}", exit.code)
+    } else if let Some(why) = stopped {
+        format!("stopped: {why}, exit {}", exit.code)
     } else {
         format!("exit {}", exit.code)
     };

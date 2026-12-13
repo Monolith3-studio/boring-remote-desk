@@ -533,6 +533,32 @@ class HeadlessOn(unittest.TestCase):
             p.communicate()
         self.assertTrue(gone(f"sleep {marker}"), "the command outlived its Controller")
 
+    def rss_mb(self):
+        out = subprocess.run(["ps", "-o", "rss=", "-p", str(self.target.proc.pid)], capture_output=True, text=True)
+        return int(out.stdout) / 1024
+
+    def test_output_waits_for_a_controller_that_reads_slowly(self):
+        """The command blocks on its own pipe, as on a slow terminal; the Target never queues its
+        output faster than the Controller takes it (review S5)."""
+        before = self.rss_mb()
+        p = self.ctl.popen("exec", self.target.id, "--", "head", "-c", "300000000", "/dev/zero")
+        try:
+            time.sleep(6)  # nobody reads p's stdout
+            grown = self.rss_mb() - before
+        finally:
+            p.kill()
+            p.communicate()
+        self.assertLess(grown, 100, f"the Target grew {grown:.0f} MB holding output")
+
+    def test_stdin_the_command_never_reads_is_capped_and_says_so(self):
+        """Piped stdin waits on the Target for the command to read it, up to a cap; past it the
+        command is stopped with a message, not left to grow the Target's memory (review S5)."""
+        start = time.time()
+        r = self.ctl.headless("exec", self.target.id, "--", "sleep", "20", input="x" * 80_000_000, timeout=60)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("stdin", r.stderr)
+        self.assertLess(time.time() - start, 15)
+
     def test_no_saved_password_is_refused_126_with_how_to_save_one(self):
         ctl = Controller()
         self.addCleanup(ctl.close)
