@@ -11,6 +11,7 @@ shares sockets or config with a Boring Remote installed here), or from $BORING_H
 import base64
 import hashlib
 import ipaddress
+import json
 import os
 import pathlib
 import shutil
@@ -124,6 +125,14 @@ class Controller:
         self.home = tempfile.mkdtemp(prefix="bh-ctl-")
         prefs(self.home).mkdir(parents=True)
 
+    def remember_named(self, target_id, salt, alias="", hostname=""):
+        """remember() plus the name the app shows for it: the alias, else the hostname it saw."""
+        self.remember(target_id, salt)
+        peers = prefs(self.home) / "peers"
+        with open(peers / f"base64_{base64.b64encode(target_id.encode()).decode()}.toml", "a") as f:
+            f.write(f"[options]\nalias = {toml_str(alias)}\n[info]\nhostname = {toml_str(hostname)}\n"
+                    "platform = 'Mac OS'\n")
+
     def remember(self, target_id, salt):
         peers = prefs(self.home) / "peers"
         peers.mkdir(exist_ok=True)
@@ -197,6 +206,82 @@ def stop(proc):
         proc.kill()
         proc.wait()
         raise
+
+
+@unittest.skipUnless(sys.platform == "darwin", "Mac harness; Windows is ticket 08")
+class Targets(unittest.TestCase):
+    """targets + saved names (ticket 06). The Hosted servers are unreachable in the harness, so an
+    address Target's online state comes from its Direct Link answering."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.target = Target(headless=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.target.stop()
+
+    def setUp(self):
+        self.ctl = Controller()
+        self.addCleanup(self.ctl.close)
+        self.ctl.remember_named(self.target.id, self.target.salt, alias="booth")
+
+    def test_targets_lists_the_local_target_online_by_its_saved_name(self):
+        r = self.ctl.headless("targets")
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertEqual([line.split() for line in r.stdout.splitlines()], [["booth", self.target.id, "online"]])
+
+    def test_a_target_that_doesnt_answer_is_listed_offline(self):
+        dead = f"{lan_address()}:{free_port()}"
+        self.ctl.remember_named(dead, self.target.salt, alias="gone")
+        r = self.ctl.headless("targets")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(["gone", dead, "offline"], [line.split() for line in r.stdout.splitlines()])
+
+    def test_targets_json_is_an_array_of_name_id_online(self):
+        dead = f"{lan_address()}:{free_port()}"
+        self.ctl.remember_named(dead, self.target.salt, hostname="Edit-Bay.local")  # no alias: the hostname
+        r = self.ctl.headless("targets", "--json")
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertEqual(json.loads(r.stdout), [
+            {"name": "booth", "id": self.target.id, "online": True},
+            {"name": "Edit-Bay.local", "id": dead, "online": False},
+        ])
+
+    def test_only_targets_with_a_saved_password_are_listed(self):
+        peers = prefs(self.ctl.home) / "peers"
+        (peers / "123456789.toml").write_text("[options]\nalias = 'nopass'\n[info]\nplatform = 'Mac OS'\n")
+        r = self.ctl.headless("targets", "--json")
+        self.assertEqual([t["name"] for t in json.loads(r.stdout)], ["booth"])
+
+    def test_exec_by_saved_name_works_like_by_id(self):
+        for target in (self.target.id, "booth", "Booth"):
+            r = self.ctl.headless("exec", target, "--", "echo", "hi")
+            self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "hi\n", ""), target)
+
+    def test_tunnel_by_saved_name(self):
+        web = WebServer()
+        self.addCleanup(web.stop)
+        proc = self.ctl.start("tunnel", "booth", str(web.port))
+        self.addCleanup(proc.communicate)
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        self.assertEqual(fetch(int(first_line(proc))), WebServer.BODY)
+        self.assertEqual(stop(proc), 0)
+
+    def test_unknown_name_names_close_matches_and_points_to_targets(self):
+        r = self.ctl.headless("exec", "boot", "--", "echo", "hi")
+        self.assertEqual((r.returncode, r.stdout), (126, ""))
+        self.assertIn(f"booth ({self.target.id})", r.stderr)
+        self.assertIn("boring-remote targets", r.stderr)
+
+    def test_a_name_two_targets_share_lists_both_and_runs_nothing(self):
+        dead = f"{lan_address()}:{free_port()}"
+        self.ctl.remember_named(dead, self.target.salt, alias="booth")
+        r = self.ctl.headless("exec", "booth", "--", "echo", "hi")
+        self.assertEqual((r.returncode, r.stdout), (126, ""))
+        self.assertIn("more than one", r.stderr)
+        self.assertIn(self.target.id, r.stderr)
+        self.assertIn(dead, r.stderr)
 
 
 @unittest.skipUnless(sys.platform == "darwin", "Mac harness; Windows is ticket 08")
