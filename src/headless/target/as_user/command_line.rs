@@ -4,6 +4,7 @@
 
 use std::{
     ffi::{OsStr, OsString},
+    io,
     path::{Path, PathBuf},
 };
 
@@ -43,27 +44,72 @@ fn tries(base: PathBuf) -> Vec<PathBuf> {
         .collect()
 }
 
-/// (application, command line) for CreateProcess. A .cmd or .bat goes through `comspec` (cmd.exe).
-pub fn command_line(exe: &Path, args: &[String], comspec: Option<OsString>) -> (OsString, OsString) {
-    let mut line = OsString::new();
-    quote(&mut line, exe.as_os_str());
-    for arg in args {
-        line.push(" ");
-        quote(&mut line, arg.as_ref());
-    }
+/// (application, command line) for CreateProcess. A .cmd or .bat goes through `comspec` (cmd.exe),
+/// with every argument written so cmd reads it as text: quoted, `"` doubled and `%` defused the way
+/// Rust's std does for scripts (CVE-2024-24576), and a line break refused (cmd ends the line there).
+pub fn command_line(exe: &Path, args: &[String], comspec: Option<OsString>) -> io::Result<(OsString, OsString)> {
     let script = exe
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
     if !script {
-        return (exe.into(), line);
+        let mut line = OsString::new();
+        quote(&mut line, exe.as_os_str());
+        for arg in args {
+            line.push(" ");
+            quote(&mut line, arg.as_ref());
+        }
+        return Ok((exe.into(), line));
+    }
+    let shown = exe.to_string_lossy();
+    if shown.contains('"') || shown.ends_with('\\') {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "a script's path can't hold a quote or end in \\"));
     }
     let cmd = comspec.unwrap_or_else(|| "C:\\Windows\\System32\\cmd.exe".into());
-    let mut outer = OsString::new();
-    quote(&mut outer, &cmd);
-    outer.push(" /d /s /c \"");
-    outer.push(&line);
-    outer.push("\"");
-    (cmd, outer)
+    let mut line = OsString::new();
+    quote(&mut line, &cmd);
+    line.push(format!(" /e:ON /v:OFF /d /s /c \"\"{shown}\""));
+    for arg in args {
+        if arg.contains(['\r', '\n', '\0']) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "a script's argument can't hold a line break"));
+        }
+        line.push(" ");
+        line.push(script_arg(arg));
+    }
+    line.push("\"");
+    Ok((cmd, line))
+}
+
+/// One argument to a script, as cmd.exe passes it on as text (std's `append_bat_arg`).
+fn script_arg(arg: &str) -> String {
+    const PLAIN: &str = r"#$*+-./:?@\_";
+    let quoted = arg.is_empty()
+        || arg.ends_with('\\')
+        || arg.chars().any(|c| c.is_control() || (c.is_ascii() && !c.is_ascii_alphanumeric() && !PLAIN.contains(c)));
+    let mut out = String::new();
+    if quoted {
+        out.push('"');
+    }
+    let mut backslashes = 0;
+    for c in arg.chars() {
+        if c == '\\' {
+            backslashes += 1;
+        } else {
+            if c == '"' {
+                out.extend(std::iter::repeat('\\').take(backslashes));
+                out.push('"');
+            } else if c == '%' {
+                // `%cd:~,%` is an empty part of %cd%: cmd expands that, not the name after it.
+                out.push_str("%%cd:~,");
+            }
+            backslashes = 0;
+        }
+        out.push(c);
+    }
+    if quoted {
+        out.extend(std::iter::repeat('\\').take(backslashes));
+        out.push('"');
+    }
+    out
 }
 
 /// One argument, written so the C runtime splits the line back into the same argv.
@@ -97,7 +143,7 @@ mod tests {
 
     fn split(exe: &str, args: &[&str]) -> (String, String) {
         let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
-        let (app, line) = command_line(Path::new(exe), &args, Some("C:\\Windows\\System32\\cmd.exe".into()));
+        let (app, line) = command_line(Path::new(exe), &args, Some("C:\\Windows\\System32\\cmd.exe".into())).unwrap();
         (app.to_string_lossy().into_owned(), line.to_string_lossy().into_owned())
     }
 
@@ -114,7 +160,24 @@ mod tests {
     fn a_script_runs_through_cmd() {
         let (app, line) = split("C:\\npm\\claude.CMD", &["-p", "do it"]);
         assert_eq!(app, "C:\\Windows\\System32\\cmd.exe");
-        assert_eq!(line, r#"C:\Windows\System32\cmd.exe /d /s /c "C:\npm\claude.CMD -p "do it"""#);
+        assert_eq!(line, r#"C:\Windows\System32\cmd.exe /e:ON /v:OFF /d /s /c ""C:\npm\claude.CMD" -p "do it"""#);
+    }
+
+    #[test]
+    fn a_scripts_arguments_reach_it_as_text_never_as_cmd_syntax() {
+        // npm's claude.cmd gets the prompt: quotes, & and %VAR% in it must not run anything.
+        let (_, line) = split("C:\\npm\\claude.cmd", &["-p", r#"a" & calc & ""#, "%PATH%", "x^y|z"]);
+        assert_eq!(
+            line,
+            r#"C:\Windows\System32\cmd.exe /e:ON /v:OFF /d /s /c ""C:\npm\claude.cmd" -p "a"" & calc & """ "%%cd:~,%PATH%%cd:~,%" "x^y|z"""#
+        );
+    }
+
+    #[test]
+    fn a_line_break_never_reaches_a_script() {
+        let args = vec!["one\ntwo".to_owned()];
+        assert!(command_line(Path::new("C:\\x\\t.bat"), &args, None).is_err());
+        assert!(command_line(Path::new("C:\\x\\t.exe"), &args, None).is_ok());
     }
 
     fn scratch(name: &str) -> PathBuf {

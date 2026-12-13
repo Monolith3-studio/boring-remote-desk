@@ -26,8 +26,8 @@ use std::{
 use ::windows::{
     core::{PCWSTR, PWSTR},
     Win32::{
-        Foundation::{SetHandleInformation, HANDLE, HANDLE_FLAGS, HANDLE_FLAG_INHERIT},
-        Security::{ImpersonateLoggedOnUser, RevertToSelf, SECURITY_ATTRIBUTES},
+        Foundation::{SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT},
+        Security::{ImpersonateLoggedOnUser, RevertToSelf},
         System::{
             Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock},
             Pipes::CreatePipe,
@@ -76,6 +76,8 @@ pub struct Child {
     pub stdin: Option<File>,
     pub stdout: Option<File>,
     pub stderr: Option<File>,
+    /// The cmd.exe line a script ran as, for the Command log.
+    pub ran: Option<String>,
     process: OwnedHandle,
     job: Arc<OwnedHandle>,
 }
@@ -115,12 +117,14 @@ pub fn spawn(user: &User, program: &str, args: &[String], stdin: bool) -> io::Re
     let home = env.as_ref().and_then(|e| e.get("USERPROFILE")).map(PathBuf::from);
     let exe = find(program, var("PATH"), home.as_deref())
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "program not found"))?;
-    let (app, line) = command_line(&exe, args, var("ComSpec"));
+    let (app, line) = command_line(&exe, args, var("ComSpec"))?;
+    let ran = (app != exe.as_os_str()).then(|| line.to_string_lossy().into_owned());
     let (app, mut line) = (wide(app), wide(line));
     let (stdin_ours, stdin_theirs) = pipe(true)?;
     let (stdout_ours, stdout_theirs) = pipe(false)?;
     let (stderr_ours, stderr_theirs) = pipe(false)?;
-    let inherited = [handle(&stdin_theirs), handle(&stdout_theirs), handle(&stderr_theirs)];
+    let theirs = [stdin_theirs, stdout_theirs, stderr_theirs];
+    let inherited = theirs.each_ref().map(handle);
     let mut attributes = HandleList::new(&inherited)?;
     let mut si = STARTUPINFOEXW::default();
     si.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
@@ -133,7 +137,12 @@ pub fn spawn(user: &User, program: &str, args: &[String], stdin: bool) -> io::Re
     let flags = CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT;
     let job = new_job()?;
     let mut pi = PROCESS_INFORMATION::default();
-    match (user, &env) {
+    // Inheritable only for the CreateProcess call, closed right after it: a process the server
+    // starts elsewhere meanwhile (std's Command inherits every inheritable handle) never gets them.
+    for h in &theirs {
+        unsafe { SetHandleInformation(handle(h), HANDLE_FLAG_INHERIT.0, HANDLE_FLAG_INHERIT)? };
+    }
+    let created = match (user, &env) {
         (User::Console(token), Some(env)) => {
             // Their interactive desktop: a session-0 caller's own one isn't in their session.
             si.StartupInfo.lpDesktop = PWSTR(desktop.as_mut_ptr());
@@ -151,7 +160,7 @@ pub fn spawn(user: &User, program: &str, args: &[String], stdin: bool) -> io::Re
                     cwd.as_ref().map_or(PCWSTR::null(), |c| PCWSTR(c.as_ptr())),
                     &si.StartupInfo,
                     &mut pi,
-                )?
+                )
             }
         }
         _ => unsafe {
@@ -166,9 +175,11 @@ pub fn spawn(user: &User, program: &str, args: &[String], stdin: bool) -> io::Re
                 PCWSTR::null(),
                 &si.StartupInfo,
                 &mut pi,
-            )?
+            )
         },
-    }
+    };
+    drop(theirs);
+    created?;
     let process = unsafe { OwnedHandle::from_raw_handle(pi.hProcess.0) };
     let thread = unsafe { OwnedHandle::from_raw_handle(pi.hThread.0) };
     let started = unsafe {
@@ -185,6 +196,7 @@ pub fn spawn(user: &User, program: &str, args: &[String], stdin: bool) -> io::Re
         stdin: stdin.then_some(stdin_ours),
         stdout: Some(stdout_ours),
         stderr: Some(stderr_ours),
+        ran,
         process,
         job: Arc::new(job),
     })
@@ -198,8 +210,13 @@ pub struct ActingAs {
 
 impl Drop for ActingAs {
     fn drop(&mut self) {
-        if self.impersonating {
-            unsafe { RevertToSelf().ok() };
+        if !self.impersonating {
+            return;
+        }
+        if let Err(err) = unsafe { RevertToSelf() } {
+            // This thread must never do anything more with the user's token: it ends here.
+            hbb_common::log::error!("headless: can't stop acting as the user: {err}");
+            panic!("headless: can't stop acting as the user: {err}");
         }
     }
 }
@@ -238,18 +255,12 @@ fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
     s.as_ref().encode_wide().chain(Some(0)).collect()
 }
 
-/// A pipe for the child: its end is inheritable, ours (returned first) isn't.
+/// A pipe for the child: (ours, theirs), neither inheritable yet (see [`spawn`]).
 fn pipe(child_reads: bool) -> io::Result<(File, OwnedHandle)> {
-    let sa = SECURITY_ATTRIBUTES {
-        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
-        lpSecurityDescriptor: std::ptr::null_mut(),
-        bInheritHandle: true.into(),
-    };
     let (mut read, mut write) = (HANDLE::default(), HANDLE::default());
-    unsafe { CreatePipe(&mut read, &mut write, Some(&sa), 0)? };
+    unsafe { CreatePipe(&mut read, &mut write, None, 0)? };
     let (read, write) = unsafe { (OwnedHandle::from_raw_handle(read.0), OwnedHandle::from_raw_handle(write.0)) };
     let (ours, theirs) = if child_reads { (write, read) } else { (read, write) };
-    unsafe { SetHandleInformation(handle(&ours), HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0))? };
     Ok((File::from(ours), theirs))
 }
 

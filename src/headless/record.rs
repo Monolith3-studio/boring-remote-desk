@@ -100,9 +100,11 @@ pub fn opened(lr: &LoginRequest, tunnel_to: &str, authorized: bool) {
     }
 }
 
-/// A run is starting: a line now, so one that never ends is on record too.
-pub fn exec_started(controller: &str, argv: &[String]) {
-    write(controller, "exec", &command_line(argv), "started");
+/// A run started: a line now, so one that never ends is on record too. `ran` is what actually
+/// started when it isn't argv as given (a Windows script runs through cmd.exe).
+pub fn exec_started(controller: &str, argv: &[String], ran: Option<&str>) {
+    let result = ran.map_or_else(|| "started".to_owned(), |ran| format!("started: {ran}"));
+    write(controller, "exec", &command_line(argv), &result);
 }
 
 /// A run's line, written by its own thread as it ends (target.rs).

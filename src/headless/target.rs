@@ -209,9 +209,9 @@ fn start(controller: String, run: HeadlessRun, send: impl FnMut(Arc<Message>) + 
     };
     std::thread::spawn(move || {
         let _on = on;
-        super::record::exec_started(&controller, &run.argv);
         let watch = Watch { stop, stops };
-        let (exit, ended) = execute_as_user(logged_in_user(), &run.argv, timeout(&run), feed, watch, &send);
+        let started = |ran: Option<String>| super::record::exec_started(&controller, &run.argv, ran.as_deref());
+        let (exit, ended) = execute_as_user(logged_in_user(), &run.argv, timeout(&run), feed, watch, &send, started);
         super::record::exec_ended(&controller, &run.argv, &exit, ended.stopped());
         lock(&send)(Arc::new(exit_message(exit)));
     });
@@ -273,6 +273,7 @@ fn execute_as_user(
     stdin: Option<Feed>,
     watch: Watch,
     send: &Sink,
+    started: impl FnOnce(Option<String>),
 ) -> (HeadlessExit, Ended) {
     let Some(user) = user else {
         let exit = HeadlessExit {
@@ -281,7 +282,7 @@ fn execute_as_user(
         };
         return (exit, Ended::Itself);
     };
-    execute(&user, argv, limit, stdin, watch, send)
+    execute(&user, argv, limit, stdin, watch, send, started)
 }
 
 #[cfg_attr(not(windows), allow(unused_variables))]
@@ -292,6 +293,7 @@ fn execute(
     stdin: Option<Feed>,
     watch: Watch,
     send: &Sink,
+    started: impl FnOnce(Option<String>),
 ) -> (HeadlessExit, Ended) {
     let Some((program, args)) = argv.split_first() else {
         let exit = HeadlessExit {
@@ -327,6 +329,11 @@ fn execute(
             return (exit, Ended::Itself);
         }
     };
+    // What ran, when it isn't argv as given: a Windows script's cmd.exe line.
+    #[cfg(not(windows))]
+    started(None);
+    #[cfg(windows)]
+    started(child.ran.take());
     if let (Some(to), Some(from)) = (child.stdin.take(), stdin) {
         feed(from, to);
     }
@@ -513,7 +520,7 @@ mod tests {
     fn nobody_logged_in_is_refused_with_a_planned_reboot_and_never_runs() {
         let dir = tempfile_dir();
         let marker = dir.join("ran");
-        let (exit, _) = execute_as_user(None, &touch(&marker), DEFAULT_TIMEOUT, None, watch(), &no_output());
+        let (exit, _) = execute_as_user(None, &touch(&marker), DEFAULT_TIMEOUT, None, watch(), &no_output(), |_| {});
         assert!(exit.refused.contains("planned reboot"), "{}", exit.refused);
         assert!(!marker.exists(), "the command ran with nobody logged in");
         std::fs::remove_dir_all(dir).ok();
@@ -523,7 +530,7 @@ mod tests {
     fn a_logged_in_user_runs_the_command() {
         let dir = tempfile_dir();
         let marker = dir.join("ran");
-        let (exit, _) = execute_as_user(Some(this_user()), &touch(&marker), DEFAULT_TIMEOUT, None, watch(), &no_output());
+        let (exit, _) = execute_as_user(Some(this_user()), &touch(&marker), DEFAULT_TIMEOUT, None, watch(), &no_output(), |_| {});
         assert_eq!((exit.refused.as_str(), exit.code), ("", 0));
         assert!(marker.exists());
         std::fs::remove_dir_all(dir).ok();
