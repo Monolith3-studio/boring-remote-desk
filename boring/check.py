@@ -3113,6 +3113,21 @@ def headless_wrapper_check(c):
            f"hook at {hook}")
 
 
+def headless_windows_wrapper_check(c):
+    """1.9.0 ticket 08: the Windows build puts boring-remote.cmd beside the exe, so the MSI installs it,
+    and the MSI puts that folder on the system PATH."""
+    build = c.read("build.py")
+    copied = build.find("shutil.copy2('boring/headless/boring-remote.cmd', flutter_build_dir_2)")
+    wxs = c.read("res/msi/Package/Components/RustDesk.wxs")
+    on_path = ('<Environment Id="App.Path" Name="PATH" Value="[INSTALLFOLDER_INNER]" Part="last" Action="set"'
+               ' System="yes" Permanent="no" />')
+    c.fact("Windows: boring-remote.cmd beside the exe, and its folder on PATH (1.9.0)",
+           build.find("def build_flutter_windows(") < copied < build.find("if skip_portable_pack:")
+           and on_path in wxs and wxs.find(on_path) < wxs.find("<!--$AutoComonentStart$-->")
+           and bool(c.read("boring/headless/boring-remote.cmd")),
+           f"copy at {copied}")
+
+
 def headless_tunnel_checks(c):
     """1.9.0 (ADR 0006, ticket 04): a headless tunnel is checked against localhost before the password."""
     conn = c.read("src/server/connection.rs")
@@ -3389,6 +3404,7 @@ def run_checks(root):
     headless_exec_checks(c)  # 1.9.0 ticket 02
     headless_files_check(c)  # 1.9.0 get/put (ticket 05)
     headless_wrapper_check(c)  # 1.9.0 ticket 10
+    headless_windows_wrapper_check(c)  # 1.9.0 ticket 08
     headless_tunnel_checks(c)  # 1.9.0, ticket 04
     headless_quiet_checks(c)  # 1.9.0, ticket 03
     headless_settings_checks(c)  # 1.9.0, ticket 07
