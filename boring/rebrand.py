@@ -4893,30 +4893,39 @@ PATCHES += [
 # Settings switch (ticket 07): Settings > Security > Advanced > Headless access (for scripts), and on
 # a Mac its Full Disk Access step (flutter/lib/desktop/kit/headless.dart). It sets enable-headless
 # through the normal option path (Data::Options to the service), which a remote screen session
-# can use too: it's not one of password_lock's SECURITY_OPTIONS.
+# can use too: it's not one of password_lock's SECURITY_OPTIONS. 1.9.1 (ticket 13): under it, ssh's
+# own Full Disk Access step (Sharing > Remote Login ⓘ), Mac only like the app's. 1.9.1 (ticket 14): an
+# Advanced mode switch shows it all as a checklist; a local option (bind.mainSetLocalOption), so the
+# lock doesn't hold it and a remote session can't set it. The checklist polls at the kit's default.
 HEADLESS_SETTINGS = (
-    "                // boring-remote (1.9.0 t07): Advanced > Headless access, behind the same lock.\n"
-    "                Row(children: [\n"
-    "                  Flexible(\n"
-    "                    child: SizedBox(\n"
-    "                      width: _kCardFixedWidth,\n"
-    "                      child: HeadlessAccessSection(\n"
-    "                        on: bind.mainGetOptionSync(key: kOptionEnableHeadless) == 'Y',\n"
-    "                        onChanged: (on) => bind.mainSetOption(key: kOptionEnableHeadless, value: on ? 'Y' : 'N'),\n"
-    "                        locked: locked,\n"
-    "                        fullDiskAccess: isMacOS ? fullDiskAccessGranted : null,\n"
-    "                        openFullDiskAccess: () => launchUrlString(kFullDiskAccessPane),\n"
-    "                      ),\n"
-    "                    ).marginOnly(left: _kCardLeftMargin + _kContentHMargin, top: 15),\n"
+    "            // boring-remote (1.9.0 t07, 1.9.1 t14): Advanced mode > Headless access. Outside the\n"
+    "            // lock's block so Advanced mode still flips; the Headless switch takes the lock itself.\n"
+    "            Row(children: [\n"
+    "              Flexible(\n"
+    "                child: SizedBox(\n"
+    "                  width: _kCardFixedWidth,\n"
+    "                  child: HeadlessAccessSection(\n"
+    "                    on: bind.mainGetOptionSync(key: kOptionEnableHeadless) == 'Y',\n"
+    "                    onChanged: (on) => bind.mainSetOption(key: kOptionEnableHeadless, value: on ? 'Y' : 'N'),\n"
+    "                    locked: locked,\n"
+    "                    fullDiskAccess: isMacOS ? fullDiskAccessGranted : null,\n"
+    "                    openFullDiskAccess: () => launchUrlString(kFullDiskAccessPane),\n"
+    "                    sshFullDiskAccess: isMacOS ? sshFullDiskAccessOn : null,\n"
+    "                    openSharing: () => launchUrlString(kSharingPane),\n"
+    "                    advanced: advancedModeOn(bind.mainGetLocalOption(key: kOptionAdvancedMode),\n"
+    "                        headless: bind.mainGetOptionSync(key: kOptionEnableHeadless) == 'Y'),\n"
+    "                    onAdvancedChanged: (on) => bind.mainSetLocalOption(key: kOptionAdvancedMode, value: on ? 'Y' : 'N'),\n"
     "                  ),\n"
-    "                ]),\n")
-_SAFETY_MORE = "                more(context),\n              ]),\n"
+    "                ).marginOnly(left: _kCardLeftMargin + _kContentHMargin, top: 15),\n"
+    "              ),\n"
+    "            ]),\n")
+_SAFETY_MORE = "                more(context),\n              ]),\n            ),\n"
 _SERVER_MODEL_IMPORT = "import 'package:flutter_hbb/models/server_model.dart';\n"
 PATCHES += [
     (SETTINGS, _SERVER_MODEL_IMPORT,
      _SERVER_MODEL_IMPORT + "import 'package:flutter_hbb/desktop/kit/headless.dart'; // boring-remote (1.9.0 t07)\n",
      "Headless access switch import (1.9.0)"),
-    (SETTINGS, _SAFETY_MORE, "                more(context),\n" + HEADLESS_SETTINGS + "              ]),\n",
+    (SETTINGS, _SAFETY_MORE, _SAFETY_MORE + HEADLESS_SETTINGS,
      "Security > Advanced > Headless access switch (1.9.0)"),
 ]
 

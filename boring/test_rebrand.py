@@ -1547,6 +1547,40 @@ class RebrandSeam(unittest.TestCase):
         self.edit(HBB, '("direct-server", "Y")', '("direct-server", "Y"), ("enable-headless", "Y")')
         self.assert_check_fails(self.HEADLESS_OFF)
 
+    HEADLESS_MAC_STEPS = "on a Mac, Headless access shows the Full Disk Access steps for the app and for ssh (1.9.1)"
+
+    def test_ssh_full_disk_access_step_unwired_fails_check(self):
+        self.rebrand()
+        self.assertIn(f"PASS {self.HEADLESS_MAC_STEPS}", run(CHECK, self.root).stdout)
+        self.edit(rebrand.SETTINGS, "sshFullDiskAccess: isMacOS ? sshFullDiskAccessOn : null,", "")
+        self.assert_check_fails(self.HEADLESS_MAC_STEPS)
+
+    HEADLESS_ADVANCED = "Advanced mode shows the Headless checklist, a local choice a remote session can't set (1.9.1)"
+
+    def test_advanced_mode_unwired_fails_check(self):
+        self.rebrand()
+        self.assertIn(f"PASS {self.HEADLESS_ADVANCED}", run(CHECK, self.root).stdout)
+        self.edit(rebrand.SETTINGS, "advanced: advancedModeOn(bind.mainGetLocalOption(key: kOptionAdvancedMode),", "")
+        self.assert_check_fails(self.HEADLESS_ADVANCED)
+
+    def test_advanced_mode_as_a_service_option_fails_check(self):
+        # a service option is one a remote screen session can set
+        self.rebrand()
+        self.edit(rebrand.SETTINGS, "bind.mainSetLocalOption(key: kOptionAdvancedMode,", "bind.mainSetOption(key: kOptionAdvancedMode,")
+        self.assert_check_fails(self.HEADLESS_ADVANCED)
+
+    HEADLESS_UNDER_LOCK = "Advanced mode works under the settings lock; the Headless switch inside stays locked (1.9.1)"
+
+    def test_headless_section_inside_the_lock_block_fails_check(self):
+        # inside preventMouseKeyBuilder the lock swallows the Advanced mode switch's clicks too
+        self.rebrand()
+        self.assertIn(f"PASS {self.HEADLESS_UNDER_LOCK}", run(CHECK, self.root).stdout)
+        self.edit(rebrand.SETTINGS, "                more(context),\n              ]),\n            ),\n",
+                  "                more(context),\n")
+        self.edit(rebrand.SETTINGS, "            ]),\n          ],\n        )).marginOnly(bottom: _kListViewBottomMargin);",
+                  "            ]),\n              ]),\n            ),\n          ],\n        )).marginOnly(bottom: _kListViewBottomMargin);")
+        self.assert_check_fails(self.HEADLESS_UNDER_LOCK)
+
     def test_renumbered_headless_message_fails_check(self):
         self.rebrand()
         self.edit("libs/base/protos/message.proto", "boring_headless_run = 1000;", "boring_headless_run = 34;")

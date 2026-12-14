@@ -3194,6 +3194,29 @@ def headless_settings_checks(c):
            not missing and "const kOptionEnableHeadless = 'enable-headless';" in kit, "; ".join(missing))
     c.fact("a remote screen session can flip Headless access (not a pinned security option) (1.9.0)",
            bool(pinned) and "enable-headless" not in pinned and "OPTION_ENABLE_HEADLESS" not in pinned, pinned[-200:])
+    # 1.9.1 ticket 13: the app's Full Disk Access step and ssh's (Sharing > Remote Login ⓘ), Mac only.
+    mac = ["fullDiskAccess: isMacOS ? fullDiskAccessGranted : null,",
+           "openFullDiskAccess: () => launchUrlString(kFullDiskAccessPane),",
+           "sshFullDiskAccess: isMacOS ? sshFullDiskAccessOn : null,",
+           "openSharing: () => launchUrlString(kSharingPane),"]
+    missing = [n for n in mac if n not in safety]
+    c.fact("on a Mac, Headless access shows the Full Disk Access steps for the app and for ssh (1.9.1)",
+           not missing, "; ".join(missing))
+    # 1.9.1 ticket 14: Advanced mode shows the checklist. It's a local option (the page's own config,
+    # like Setup's boring-setup-done), so a remote session's option writes never reach it.
+    advanced = ["advanced: advancedModeOn(bind.mainGetLocalOption(key: kOptionAdvancedMode),",
+                "headless: bind.mainGetOptionSync(key: kOptionEnableHeadless) == 'Y'),",
+                "onAdvancedChanged: (on) => bind.mainSetLocalOption(key: kOptionAdvancedMode, value: on ? 'Y' : 'N'),"]
+    missing = [n for n in advanced if n not in safety]
+    service = re.findall(r"main(?:Set|Get)Option(?:Sync)?\(\s*key:\s*kOptionAdvancedMode", page) + \
+        (["literal 'boring-advanced-mode'"] if "boring-advanced-mode" in page else [])
+    c.fact("Advanced mode shows the Headless checklist, a local choice a remote session can't set (1.9.1)",
+           not missing and not service, "; ".join(missing + service))
+    # The lock's block (preventMouseKeyBuilder) swallows every click; the section sits after it so
+    # Advanced mode still flips, and its Headless switch takes `locked` itself.
+    block_end = safety.find("                more(context),\n              ]),\n            ),\n")
+    c.fact("Advanced mode works under the settings lock; the Headless switch inside stays locked (1.9.1)",
+           0 <= block_end < safety.find("HeadlessAccessSection("), f"block end {block_end}")
 
 
 def run_checks(root):
