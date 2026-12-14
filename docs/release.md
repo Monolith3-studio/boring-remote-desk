@@ -17,7 +17,7 @@ getting 1.7.x; without the Windows entry in the feed, Windows owners saw no upda
 
 ## Go live (all of it, same sitting)
 
-1. **R2 uploads.**
+1. **R2 uploads.** Never fetch a release URL before its upload finishes: Cloudflare caches the 404 for 4 hours (purge by URL if it happens).
    - `voicenator-updates/remote/`: DMG and signed zip (the feed's Mac url, install.sh)
    - `boring-store-downloads/remote/updates/`: `<v>-macos-arm64.app.tar.xz` (Mac in-app update, via fulfillment `/update`)
    - `boring-store-downloads/remote/`: DMG and MSI (the purchase email)
