@@ -461,7 +461,14 @@ class AccessStatus extends StatefulWidget {
 
   /// Offered while something is missing (v1.7 t31); null hides it (Windows).
   final Future<bool> Function()? clearSwitches;
-  const AccessStatus({super.key, required this.checks, this.pollEvery = const Duration(seconds: 2), this.clearSwitches});
+  /// Nothing while all is well: Setup's last screen has this computer's card, which says Ready itself.
+  final bool onlyMissing;
+  const AccessStatus(
+      {super.key,
+      required this.checks,
+      this.pollEvery = const Duration(seconds: 2),
+      this.clearSwitches,
+      this.onlyMissing = false});
 
   @override
   State<AccessStatus> createState() => _AccessStatusState();
@@ -476,7 +483,8 @@ class _AccessStatusState extends State<AccessStatus> with WidgetsBindingObserver
   @override
   Widget build(BuildContext context) {
     final r = ok;
-    if (r == null) return const SizedBox(height: 40);
+    if (r == null) return SizedBox(height: widget.onlyMissing ? 0 : 40);
+    if (widget.onlyMissing && firstMissing(r) == null) return const SizedBox.shrink();
     final stuck = widget.clearSwitches;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       _summary(context, checks, r, fix),

@@ -60,7 +60,7 @@ void main() {
     expect(find.text('1. Open Boring Remote on the other computer and finish its Setup.'), findsOneWidget);
     expect(find.text('2. Check both are on the same Wi-Fi or network.'), findsOneWidget);
     expect(find.text('It shows up here by itself within a few seconds.'), findsOneWidget);
-    expect(find.text('Or type its address above, like 192.168.1.20.'), findsOneWidget);
+    expect(find.text(MacHome.emptyTypeIt), findsOneWidget);
   });
 
   testWidgets('Macs used before but none on this network: still says what to do (ticket 21)', (tester) async {
@@ -84,7 +84,7 @@ void main() {
     expect(find.text('Connect to a computer'), findsOneWidget);
     expect(find.text('On this network'), findsOneWidget);
     final hint = tester.widget<TextField>(find.byKey(MacHome.addressKey)).decoration?.hintText;
-    expect(hint, "Type a computer's name or Machine ID");
+    expect(hint, 'Name or Machine ID, like 123 456 789');
     expect(tester.widgetList<Text>(find.byType(Text))
         .where((t) => (t.data ?? '').replaceAll('Machine ID', '').contains('Mac')), isEmpty); // 1.8 glossary term
     expect(find.textContaining('outside the building'), findsNothing); // 1.9.2: in Settings > Advanced
@@ -172,7 +172,7 @@ void main() {
   testWidgets('Home leads with a name, never the word IP', (tester) async {
     await tester.pumpWidget(host(home(list: const [])));
     final hint = tester.widget<TextField>(find.byKey(MacHome.addressKey)).decoration?.hintText;
-    expect(hint, "Type a computer's name or Machine ID");
+    expect(hint, 'Name or Machine ID, like 123 456 789');
     final words = [hint ?? '', for (final t in tester.widgetList<Text>(find.byType(Text))) t.data ?? ''];
     expect(words.where(RegExp(r'\bIP\b').hasMatch), isEmpty);
   });
@@ -372,8 +372,22 @@ void main() {
           onConnect: control.add,
           onTransferFiles: transfer.add)));
       expect(tester.takeException(), isNull);
-      expect(find.text('Transfer files'), findsOneWidget);
-      expect(tester.getRect(find.text('Transfer files')).right, lessThanOrEqualTo(420));
+      expect(find.text('Connect'), findsOneWidget);
+      expect(tester.getRect(find.text('Connect')).right, lessThanOrEqualTo(420));
+      await tester.ensureVisible(find.byTooltip('Transfer files'));
+      await tester.tap(find.byTooltip('Transfer files'));
+      expect(transfer, ['a']);
+      await tester.enterText(find.byKey(MacHome.addressKey), 'stage');
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: 'both actions fit in the box too');
+    });
+
+    testWidgets('a big window keeps Connect near the name', (tester) async {
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(host(both()));
+      expect(tester.getRect(find.text('Connect').first).right, lessThanOrEqualTo(32 + 720));
     });
 
     testWidgets('with no transfer callback Home shows no button (a page that has not wired it)', (tester) async {

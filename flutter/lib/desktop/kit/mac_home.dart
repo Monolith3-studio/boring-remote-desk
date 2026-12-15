@@ -68,7 +68,7 @@ class MacHome extends StatefulWidget {
         '2. Check both are on the same Wi-Fi or network.',
         "It shows up here by itself within a few seconds.",
       ];
-  static const emptyTypeIt = 'Or type its address above, like 192.168.1.20.';
+  static const emptyTypeIt = "Not on this network? Type its Machine ID above. It's on that computer's Home screen.";
 
   /// One LAN Discovery cycle listens ~3 s; asking again every 6 s keeps the list live.
   static const discoverEvery = Duration(seconds: 6);
@@ -162,14 +162,20 @@ class _MacHomeState extends State<MacHome> {
     );
   }
 
-  /// A computer's two actions: Connect, and transfer quieter beside it. On a narrow window a row keeps
-  /// only transfer (clicking the row connects), so the name still has room.
+  /// A computer's two actions: Connect, and transfer quieter beside it, as an icon on a narrow window.
   Widget _actions(String Function() target, {Key? transferKey, bool main = false}) {
-    final transfer = _transferButton(target, key: transferKey);
+    final open = widget.onTransferFiles;
+    final narrow = MediaQuery.sizeOf(context).width < 600;
+    final transfer = narrow && open != null
+        ? IconButton(
+            key: transferKey,
+            tooltip: MacHome.transferFiles,
+            icon: const Icon(Icons.drive_file_move_outline, color: Kit.muted),
+            onPressed: () => open(target()))
+        : _transferButton(target, key: transferKey);
     void go() => widget.onConnect(target());
-    if (!main && transfer != null && MediaQuery.sizeOf(context).width < 600) return transfer;
     return Row(mainAxisSize: MainAxisSize.min, children: [
-      if (transfer != null) ...[transfer, const SizedBox(width: Kit.s2)],
+      if (transfer != null) ...[transfer, SizedBox(width: narrow ? Kit.s1 : Kit.s2)],
       main
           ? FilledButton(onPressed: go, child: const Text(MacHome.connect))
           : OutlinedButton(onPressed: go, child: const Text(MacHome.connect)),
@@ -184,8 +190,8 @@ class _MacHomeState extends State<MacHome> {
     final here = filterLanMacs(widget.lan, q);
     final typedIp = isBareIp(q) && !widget.lan.any((m) => m.ip == q) ? q : null;
     // 1.9.2: the whole page scrolls, so a short window never cuts this computer's card off.
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(Kit.s6),
+    return LayoutBuilder(builder: (context, box) => SingleChildScrollView(
+      padding: Kit.page(box.maxWidth),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -198,7 +204,7 @@ class _MacHomeState extends State<MacHome> {
             controller: _address,
             autofocus: true,
             decoration: InputDecoration(
-              hintText: "Type a computer's name or Machine ID",
+              hintText: 'Name or Machine ID, like 123 456 789',
               prefixIcon: const Icon(Icons.search, color: Kit.muted),
               // boring-remote (v1.7 t29): Return is control, this is transfer, for the same target.
               suffixIcon: q.isEmpty
@@ -214,6 +220,7 @@ class _MacHomeState extends State<MacHome> {
           const SizedBox(height: Kit.s6),
           if (typedIp != null)
             ListTile(
+              contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.arrow_forward),
               title: Text('Connect to $typedIp'),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Kit.radius)),
@@ -224,6 +231,7 @@ class _MacHomeState extends State<MacHome> {
             Text('On this network', style: group),
             for (final m in here)
               ListTile(
+                contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.lan_outlined),
                 title: Text(m.name),
                 subtitle: Text(m.ip, style: const TextStyle(color: Kit.muted)),
@@ -246,6 +254,7 @@ class _MacHomeState extends State<MacHome> {
           ],
           for (final m in shown)
             ListTile(
+              contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.desktop_mac_outlined),
               title: Text(m.name),
               trailing: _actions(() => m.target),
@@ -255,7 +264,7 @@ class _MacHomeState extends State<MacHome> {
             ),
         ],
       ),
-    );
+    ));
   }
 }
 

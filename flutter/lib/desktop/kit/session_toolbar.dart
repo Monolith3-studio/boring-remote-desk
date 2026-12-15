@@ -52,9 +52,10 @@ class LinkBadge extends StatelessWidget {
         LinkState.local => 'Local',
         LinkState.localWired => 'Local · wired',
         LinkState.localWiFi => 'Local · Wi-Fi',
-        LinkState.localHighEfficiency => 'Local · High Efficiency',
-        LinkState.localWiredHighEfficiency => 'Local · wired · High Efficiency',
-        LinkState.localWiFiHighEfficiency => 'Local · Wi-Fi · High Efficiency',
+        // 1.9.2: Quality, beside it, already says High Efficiency.
+        LinkState.localHighEfficiency => 'Local',
+        LinkState.localWiredHighEfficiency => 'Local · wired',
+        LinkState.localWiFiHighEfficiency => 'Local · Wi-Fi',
         LinkState.viaInternet => 'Via internet',
       };
 
@@ -62,14 +63,10 @@ class LinkBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final text = label(link);
     if (text == null) return const SizedBox.shrink();
-    return Container(
+    // Plain words, no box: nothing here can be pressed.
+    return Padding(
       padding: const EdgeInsets.symmetric(horizontal: Kit.s3, vertical: Kit.s1),
-      decoration: BoxDecoration(
-        color: Kit.glass,
-        border: Border.all(color: Kit.line),
-        borderRadius: BorderRadius.circular(Kit.radius),
-      ),
-      child: Text(text, style: const TextStyle(color: Kit.paper, fontSize: 13)),
+      child: Text(text, style: const TextStyle(color: Kit.muted, fontSize: 13)),
     );
   }
 }

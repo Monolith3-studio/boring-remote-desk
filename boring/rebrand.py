@@ -505,11 +505,22 @@ PATCHES += [
      "                child: ActionIcon(\n                  message: 'Settings',\n                  icon: IconFont.menu,\n"
      "                  onTap: DesktopTabPage.onAddSetting,\n                  isClose: false,\n                ),\n",
      "                // boring-remote (1.9.2): a big gear that says Settings\n"
-     "                child: SettingsButton(\n"
+     "                // Gone while Settings itself is open: its tab says so already.\n"
+     "                child: Obx(() => tabController.state.value.selectedTabInfo.key == kTabLabelSettingPage\n"
+     "                    ? const SizedBox.shrink()\n"
+     "                    : SettingsButton(\n"
      "                  onTap: DesktopTabPage.onAddSetting,\n"
      "                  color: MyTheme.tabbar(context).selectedTextColor,\n"
-     "                ),\n",
+     "                )),\n",
      "Settings button is a big gear with its name"),
+    ("flutter/lib/desktop/pages/desktop_tab_page.dart",
+     "          selectedIcon: Icons.build_sharp,\n          unselectedIcon: Icons.build_outlined,\n",
+     "          selectedIcon: Icons.settings,\n          unselectedIcon: Icons.settings_outlined,\n",
+     "the Settings tab wears the same gear (1.9.2)"),
+    ("flutter/lib/desktop/pages/desktop_setting_page.dart",
+     "    final settingsText = Text(\n      translate('Settings'),\n",
+     "    final settingsText = Text(\n      isMacOS || isWindows ? 'All settings' : translate('Settings'),\n",
+     "the full settings page says All settings (1.9.2)"),
     ("flutter/lib/desktop/pages/desktop_tab_page.dart", "import 'package:flutter_hbb/consts.dart';\n",
      "import 'package:flutter_hbb/consts.dart';\nimport 'package:flutter_hbb/desktop/kit/this_computer.dart';\n",
      "Settings button import"),
@@ -2364,7 +2375,7 @@ PATCHES += [
 # opens it again. Screen 1 writes the same name option Settings and LAN Discovery use.
 T06_SETUP_PAGE = (
     "// boring-remote (1.9.2): this computer's card on Home and on Setup's last screen.\n"
-    "Widget boringThisComputer({VoidCallback? onSetPassword}) {\n"
+    "Widget boringThisComputer({VoidCallback? onSetPassword, bool showHelp = true}) {\n"
     f"  final name = bind.mainGetOptionSync(key: '{BORING_MAC_NAME_OPTION}');\n"
     "  return ThisComputerCard(\n"
     "    name: name.isNotEmpty ? name : Platform.localHostname.replaceAll('.local', ''),\n"
@@ -2373,6 +2384,7 @@ T06_SETUP_PAGE = (
     "    passwordSet: () => bind.mainGetCommonSync(key: 'permanent-password-set') == 'true',\n"
     "    showPassword: () => bind.mainShownPassword(),\n"
     "    onSetPassword: onSetPassword,\n"
+    "    showHelp: showHelp, // Setup's last screen has its own steps\n"
     "  );\n"
     "}\n\n"
     "// boring-remote: v1.7 t06 Setup (name, see + control, Unattended Password).\n"
@@ -2414,7 +2426,7 @@ T06_SETUP_PAGE = (
     "        passwordOnly: passwordOnly,\n"
     "        startStep: setupStartStep(bind.mainGetLocalOption(key: kSetupStepOption), screens),\n"
     "        // v1.7 t21: Ready is Settings' Access line, green when it is.\n"
-    "        thisComputer: passwordOnly ? null : boringThisComputer(),\n"
+    "        thisComputer: passwordOnly ? null : boringThisComputer(showHelp: false),\n"
     "        readyChecks: boringAccessChecks(),\n"
     "        onStep: (i) => bind.mainSetLocalOption(key: kSetupStepOption, value: '$i'),\n"
     "        onDone: () async {\n"

@@ -14,6 +14,7 @@ const kBoringPasswordGenerated = 'boring-password-generated';
 const passwordCopy = <String, String>{
   'choose': 'Boring Remote can make a strong one for you.',
   'own': 'Type my own',
+  'generate.instead': 'Make one for me instead',
   'typed.label': 'Password',
   'typed.hint': 'At least 8 characters, with a letter and a number',
   'show': 'Show',
@@ -180,45 +181,67 @@ class _UnattendedPasswordPanelState extends State<UnattendedPasswordPanel> {
 
   Widget _choose(TextTheme t) {
     final w = passwordCopy;
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(w['choose']!),
-      const SizedBox(height: Kit.s3),
-      FilledButton(
-          key: UnattendedPasswordPanel.makeKey, onPressed: _busy ? null : _make, child: Text(w['generate']!)),
-      const SizedBox(height: Kit.s2),
-      if (!_own)
+    // Why the service said no, right above the button that will try again.
+    final error = _error == null
+        ? const <Widget>[]
+        : [
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Icon(Icons.error_outline, size: 20, color: Kit.paper),
+              const SizedBox(width: Kit.s2),
+              Expanded(child: Text(_error!, style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w600))),
+            ]),
+            const SizedBox(height: Kit.s3),
+          ];
+    if (!_own) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(w['choose']!),
+        const SizedBox(height: Kit.s3),
+        ...error,
+        FilledButton(
+            key: UnattendedPasswordPanel.makeKey, onPressed: _busy ? null : _make, child: Text(w['generate']!)),
+        const SizedBox(height: Kit.s2),
         TextButton(
             key: UnattendedPasswordPanel.ownKey,
             style: Kit.link,
-            onPressed: () => setState(() => _own = true),
-            child: Text(w['own']!, style: Kit.linkText))
-      else ...[
-        const SizedBox(height: Kit.s2),
-        TextField(
-          key: UnattendedPasswordPanel.typedKey,
-          controller: _typed,
-          autofocus: true,
-          obscureText: !_visible,
-          enableSuggestions: false,
-          autocorrect: false,
-          onSubmitted: (_) {
-            if (!_busy) _save();
-          },
-          decoration: InputDecoration(
-            labelText: w['typed.label'],
-            helperText: w['typed.hint'],
-            suffixIcon: IconButton(
-              tooltip: _visible ? w['hide'] : w['show'],
-              icon: Icon(_visible ? Icons.visibility_off : Icons.visibility),
-              onPressed: () => setState(() => _visible = !_visible),
-            ),
+            onPressed: () => setState(() {
+                  _own = true;
+                  _error = null;
+                }),
+            child: Text(w['own']!, style: Kit.linkText)),
+      ]);
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(w['typed.label']!, style: t.titleMedium),
+      const SizedBox(height: Kit.s2),
+      TextField(
+        key: UnattendedPasswordPanel.typedKey,
+        controller: _typed,
+        autofocus: true,
+        obscureText: !_visible,
+        enableSuggestions: false,
+        autocorrect: false,
+        onSubmitted: (_) {
+          if (!_busy) _save();
+        },
+        decoration: InputDecoration(
+          helperText: w['typed.hint'],
+          suffixIcon: IconButton(
+            tooltip: _visible ? w['hide'] : w['show'],
+            icon: Icon(_visible ? Icons.visibility_off : Icons.visibility),
+            onPressed: () => setState(() => _visible = !_visible),
           ),
         ),
-        const SizedBox(height: Kit.s3),
-        OutlinedButton(
-            key: UnattendedPasswordPanel.saveKey, onPressed: _busy ? null : _save, child: Text(w['save']!)),
-      ],
-      if (_error != null) ...[const SizedBox(height: Kit.s2), Text(_error!, style: t.bodyMedium)],
+      ),
+      const SizedBox(height: Kit.s3),
+      ...error,
+      FilledButton(
+          key: UnattendedPasswordPanel.saveKey, onPressed: _busy ? null : _save, child: Text(w['save']!)),
+      const SizedBox(height: Kit.s2),
+      TextButton(
+          key: UnattendedPasswordPanel.makeKey,
+          style: Kit.link,
+          onPressed: _busy ? null : _make,
+          child: Text(w['generate.instead']!, style: Kit.linkText)),
     ]);
   }
 

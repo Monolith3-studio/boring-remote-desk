@@ -672,8 +672,8 @@ void main() {
       expect(done, 0, reason: 'Finish on the password screen leads to Ready, not straight out');
       expect(find.text(setupCopy['ready.title']!), findsOneWidget);
       expect(find.text(setupCopy['ready.ok']!), findsOneWidget);
-      expect(find.text('On your other computer, open Boring Remote. This one shows up as “Tori Laptop”. Not in the list? Type the Machine ID.'),
-          findsOneWidget);
+      expect(find.text('2. Click “Tori Laptop” in the list. Not there? Type the Machine ID.'), findsOneWidget);
+      expect(find.text(setupCopy['ready.3']!), findsOneWidget);
       await tapText(tester, setupCopy['ready.copy']!);
       await tester.pump();
       expect(copied, [kSetupDownloadUrl]);

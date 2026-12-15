@@ -47,7 +47,7 @@ void main() {
   testWidgets('Link Badge names the link, and hides when unknown', (tester) async {
     for (final (link, label) in [
       (LinkState.local, 'Local'),
-      (LinkState.localHighEfficiency, 'Local · High Efficiency'),
+      (LinkState.localHighEfficiency, 'Local'),
       (LinkState.viaInternet, 'Via internet'),
     ]) {
       await tester.pumpWidget(host(LinkBadge(link: link)));
@@ -126,8 +126,8 @@ void main() {
     expect(linkStateFor('LocalWiFiHighEfficiency'), LinkState.localWiFiHighEfficiency);
     expect(LinkBadge.label(LinkState.localWired), 'Local · wired');
     expect(LinkBadge.label(LinkState.localWiFi), 'Local · Wi-Fi');
-    expect(LinkBadge.label(LinkState.localWiredHighEfficiency), 'Local · wired · High Efficiency');
-    expect(LinkBadge.label(LinkState.localWiFiHighEfficiency), 'Local · Wi-Fi · High Efficiency');
+    expect(LinkBadge.label(LinkState.localWiredHighEfficiency), 'Local · wired');
+    expect(LinkBadge.label(LinkState.localWiFiHighEfficiency), 'Local · Wi-Fi');
     for (final he in LinkState.values) {
       expect(he.isHighEfficiency, he.name.endsWith('HighEfficiency'), reason: he.name);
     }

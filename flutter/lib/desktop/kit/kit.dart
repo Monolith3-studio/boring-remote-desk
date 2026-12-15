@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 /// What the buyer calls THIS machine (v1.7 ticket 12): "Mac" on the Mac build, "computer" on
@@ -45,6 +47,10 @@ class Kit {
   // The app uses the platform UI font (SF Pro on Mac, Segoe UI on Windows), 2026-11-02.
 
   static const double s1 = 4, s2 = 8, s3 = 12, s4 = 16, s5 = 24, s6 = 32, s7 = 48;
+  /// The same frame on Home, Settings and Setup: 32 from the left, and no wider than it reads, so on a
+  /// big window a button stays near the words it belongs to.
+  static EdgeInsets page(double width) => EdgeInsets.fromLTRB(s6, s6, math.max(s6, width - 720 - s6), s6);
+
   static const double radius = 10;
 
   /// Buttons: a small corner like the system's own, not a pill (1.9.2, owner).

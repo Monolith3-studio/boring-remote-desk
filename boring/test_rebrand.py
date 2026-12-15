@@ -2793,7 +2793,7 @@ class RebrandSeam(unittest.TestCase):
 
     def test_three_line_settings_icon_back_fails_check(self):
         self.rebrand()
-        self.edit(rebrand.LOOK_TAB_PAGE, "child: SettingsButton(", "child: ActionIcon(message: 'Settings', icon: IconFont.menu,")
+        self.edit(rebrand.LOOK_TAB_PAGE, ": SettingsButton(", ": ActionIcon(message: 'Settings', icon: IconFont.menu,")
         self.assert_check_fails(SETTINGS_GEAR)
 
     def test_password_shown_during_a_session_fails_check(self):

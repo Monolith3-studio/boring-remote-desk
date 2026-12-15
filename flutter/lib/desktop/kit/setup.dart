@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
 import 'access.dart';
 import 'kit.dart';
@@ -94,6 +95,7 @@ const setupCopy = <String, String>{
   'allow.title': 'Let Boring Remote see and control this Mac',
   'allow.body': 'Click the button. System Settings opens. Turn on the switch next to “Boring Remote”.',
   'allow.progress': 'Switch {n} of {total}',
+  'allow.picture': 'It looks like this:',
   'allow.screen': 'Let Boring Remote see this screen',
   'allow.screen.button': 'Open Screen Recording',
   'allow.control': 'Let Boring Remote use the mouse and keyboard',
@@ -138,8 +140,10 @@ const setupCopy = <String, String>{
   // After the last step (ticket 21)
   'ready.title': 'Now your other computer',
   'ready.ok': 'Ready.',
-  'ready.other': 'On your other computer, open Boring Remote. This one shows up as “{name}”. '
-      'Not in the list? Type the Machine ID.',
+  'ready.1': '1. On your other computer, open Boring Remote.',
+  'ready.2': '2. Click “{name}” in the list. Not there? Type the Machine ID.',
+  'ready.3': '3. Type the password.',
+  'ready.3.none': '3. Someone here clicks Allow.',
   'ready.get': "Don't have Boring Remote there yet? Copy the download link and open it on that computer.",
   'ready.copy': 'Copy download link',
   'ready.copied': 'Copied',
@@ -451,8 +455,8 @@ class _SetupFlowState extends State<SetupFlow> {
   }
 
   Widget _page(TextTheme t, String title, Widget body, {String? step}) {
-    return ListView(
-      padding: const EdgeInsets.all(Kit.s7),
+    return LayoutBuilder(builder: (context, box) => ListView(
+      padding: Kit.page(box.maxWidth),
       children: [
         if (step != null) ...[Text(step, style: t.bodySmall), const SizedBox(height: Kit.s2)],
         Text(title, style: t.headlineSmall),
@@ -463,7 +467,7 @@ class _SetupFlowState extends State<SetupFlow> {
           Text(_error!, style: t.bodyMedium),
         ],
       ],
-    );
+    ));
   }
 
   Widget _primary(String label, VoidCallback? onPressed) => Align(
@@ -503,17 +507,23 @@ class _SetupFlowState extends State<SetupFlow> {
   Widget _readyScreen(TextTheme t) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (widget.readyChecks.isEmpty)
+          if (widget.readyChecks.isEmpty && widget.thisComputer == null)
             Row(children: [
               const Icon(Icons.check_circle, color: Kit.ok),
               const SizedBox(width: Kit.s2),
               Text(_copy('ready.ok')),
             ])
-          else
-            AccessStatus(checks: widget.readyChecks, clearSwitches: widget.clearSwitches),
-          const SizedBox(height: Kit.s4),
+          else if (widget.readyChecks.isNotEmpty)
+            AccessStatus(
+                checks: widget.readyChecks,
+                clearSwitches: widget.clearSwitches,
+                onlyMissing: widget.thisComputer != null),
+          if (widget.readyChecks.isNotEmpty || widget.thisComputer == null) const SizedBox(height: Kit.s4),
           if (widget.thisComputer != null) ...[widget.thisComputer!, const SizedBox(height: Kit.s4)],
-          Text(_copy('ready.other').replaceFirst('{name}', _shownAs)),
+          for (final k in ['ready.1', 'ready.2', widget.passwordSet ? 'ready.3' : 'ready.3.none']) ...[
+            Text(_copy(k).replaceFirst('{name}', _shownAs)),
+            const SizedBox(height: Kit.s1),
+          ],
           const SizedBox(height: Kit.s4),
           Text(_copy('ready.get'), style: t.bodySmall),
           const SizedBox(height: Kit.s2),
@@ -631,9 +641,9 @@ class _SetupFlowState extends State<SetupFlow> {
                     all[i].on
                         ? Icons.check_circle
                         : i == at
-                            ? Icons.radio_button_checked
-                            : Icons.radio_button_unchecked,
-                    size: 16,
+                            ? Icons.circle
+                            : Icons.circle_outlined,
+                    size: all[i].on ? 16 : 10,
                     color: all[i].on
                         ? Kit.ok
                         : i == at
@@ -641,7 +651,7 @@ class _SetupFlowState extends State<SetupFlow> {
                             : Kit.muted,
                     semanticLabel: all[i].on ? _copy('allow.on') : null),
                 const SizedBox(width: Kit.s1),
-                Text(all[i].name, style: t.bodySmall),
+                Text(all[i].name, style: i == at ? t.bodySmall?.copyWith(color: Kit.paper) : t.bodySmall),
               ]),
           ]),
         ],
@@ -676,14 +686,15 @@ class _SetupFlowState extends State<SetupFlow> {
         const SizedBox(height: Kit.s2),
         Text(_copy('allow.body')),
         const SizedBox(height: Kit.s4),
-        Wrap(spacing: Kit.s4, runSpacing: Kit.s2, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          FilledButton(onPressed: () => _openSwitch(s), child: Text(s.button)),
-          const _SwitchPicture(),
-        ]),
+        FilledButton(onPressed: () => _openSwitch(s), child: Text(s.button)),
         if (_opened == s.pane) ...[
           const SizedBox(height: Kit.s2),
           Text(_copy('allow.waiting'), style: t.bodySmall),
         ],
+        const SizedBox(height: Kit.s4),
+        Text(_copy('allow.picture'), style: t.bodySmall),
+        const SizedBox(height: Kit.s1),
+        const _SwitchPicture(),
         const SizedBox(height: Kit.s4),
         Text(_copy('allow.box'), style: t.bodySmall),
         const SizedBox(height: Kit.s2),
@@ -746,11 +757,7 @@ class _SwitchPicture extends StatelessWidget {
           border: Border.all(color: Kit.line),
         ),
         child: Row(children: [
-          Container(
-            width: 24,
-            height: 24,
-            decoration: BoxDecoration(color: Kit.ink, borderRadius: BorderRadius.circular(6)),
-          ),
+          SvgPicture.asset('assets/icon.svg', width: 24, height: 24),
           const SizedBox(width: Kit.s3),
           const Expanded(child: Text('Boring Remote')),
           Container(

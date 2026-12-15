@@ -298,4 +298,23 @@ void main() {
     await tester.pump();
     expect(field().obscureText, isFalse);
   });
+
+  testWidgets('the name saves when you leave the box too, says so once, and not when unchanged', (tester) async {
+    final names = <String>[];
+    await tester.pumpWidget(host(settings(onRename: (n) async => names.add(n))));
+    await tester.tap(find.byKey(SimpleSettings.nameKey));
+    await tester.pump();
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
+    expect(names, isEmpty);
+    await tester.enterText(find.byKey(SimpleSettings.nameKey), 'FOH Mac');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
+    await tester.pump();
+    expect(names, ['FOH Mac']);
+    expect(find.text('Saved.'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    expect(find.text('Saved.'), findsNothing);
+  });
 }

@@ -1,4 +1,4 @@
-import 'dart:math' as math;
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -91,6 +91,9 @@ class SimpleSettings extends StatefulWidget {
 
 class _SimpleSettingsState extends State<SimpleSettings> {
   late final _name = TextEditingController(text: widget.macName);
+  late String _savedName = widget.macName.trim();
+  bool _nameSaved = false; // "Saved." shows for a moment
+  Timer? _nameNote;
   bool? _savedPassword; // set once a password made here is saved, until the page passes a new passwordSet
   bool _confirmStop = false; // remote access off: say what it stops before it does
   bool? _openAtLogin; // what this page last set, until the page passes a new value
@@ -105,6 +108,7 @@ class _SimpleSettingsState extends State<SimpleSettings> {
 
   @override
   void dispose() {
+    _nameNote?.cancel();
     _name.dispose();
     super.dispose();
   }
@@ -162,7 +166,14 @@ class _SimpleSettingsState extends State<SimpleSettings> {
 
   void _rename(String text) {
     final n = text.trim();
-    if (n.isNotEmpty) widget.onRename(n);
+    if (n.isEmpty || n == _savedName) return;
+    _savedName = n;
+    widget.onRename(n);
+    _nameNote?.cancel();
+    setState(() => _nameSaved = true);
+    _nameNote = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _nameSaved = false);
+    });
   }
 
   @override
@@ -170,19 +181,37 @@ class _SimpleSettingsState extends State<SimpleSettings> {
     final t = Theme.of(context).textTheme;
     // 1.9.2: no wider than it reads, so on a big window a switch stays near its words.
     return LayoutBuilder(builder: (context, box) => ListView(
-      padding: EdgeInsets.fromLTRB(Kit.s6, Kit.s6, math.max(Kit.s6, box.maxWidth - 720 - Kit.s6), Kit.s6),
+      padding: Kit.page(box.maxWidth),
       children: [
         Text('Settings', style: t.headlineSmall),
         const SizedBox(height: Kit.s5),
         Text("This ${KitWords.one}'s name", style: t.titleMedium),
         const SizedBox(height: Kit.s2),
-        TextField(
-          key: SimpleSettings.nameKey,
-          controller: _name,
-          decoration: InputDecoration(hintText: 'The name other computers see'),
-          onSubmitted: _rename,
+        // 1.9.2: Return saves it, and so does leaving the box.
+        Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
+          onFocusChange: (has) {
+            if (!has && mounted) _rename(_name.text);
+          },
+          child: TextField(
+            key: SimpleSettings.nameKey,
+            controller: _name,
+            decoration: const InputDecoration(hintText: 'The name other computers see'),
+            onSubmitted: _rename,
+          ),
         ),
-        const SizedBox(height: Kit.s6),
+        // The gap to the next group, so "Saved." moves nothing.
+        SizedBox(
+          height: Kit.s6,
+          child: _nameSaved
+              ? Row(children: [
+                  const Icon(Icons.check_circle, size: 18, color: Kit.ok),
+                  const SizedBox(width: Kit.s1),
+                  Text('Saved.', style: t.bodySmall),
+                ])
+              : null,
+        ),
         _passwordSection(t),
         const SizedBox(height: Kit.s5),
         SwitchListTile(
@@ -229,13 +258,6 @@ class _SimpleSettingsState extends State<SimpleSettings> {
           onChanged: widget.onCheckUpdates,
           contentPadding: EdgeInsets.zero,
         ),
-        if (widget.onRunSetup != null) ...[
-          const SizedBox(height: Kit.s3),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: OutlinedButton(onPressed: widget.onRunSetup, child: const Text('Run Setup again')),
-          ),
-        ],
         if (widget.waiting != null) ...[
           const SizedBox(height: Kit.s6),
           widget.waiting!,
@@ -250,11 +272,14 @@ class _SimpleSettingsState extends State<SimpleSettings> {
           const SizedBox(height: Kit.s6),
           widget.help!,
         ],
-        if (widget.advanced.isNotEmpty) ...[
+        if (widget.advanced.isNotEmpty || widget.onRunSetup != null) ...[
           const SizedBox(height: Kit.s5),
           Text('Advanced', style: t.titleMedium),
           const SizedBox(height: Kit.s2),
-          for (final l in widget.advanced)
+          for (final l in [
+            if (widget.onRunSetup != null) SettingsLink(label: 'Run Setup again', onTap: widget.onRunSetup!),
+            ...widget.advanced,
+          ])
             ListTile(
               title: Text(l.label),
               trailing: const Icon(Icons.chevron_right),

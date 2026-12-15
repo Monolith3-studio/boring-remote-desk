@@ -50,6 +50,9 @@ class ThisComputerCard extends StatefulWidget {
 
   /// Opens the place a password is set (Settings). Null hides the button (Setup).
   final VoidCallback? onSetPassword;
+
+  /// The line saying what to type over there; Setup's last screen has its own steps.
+  final bool showHelp;
   final Duration recheckEvery, hideAfter, watchEvery;
 
   const ThisComputerCard({
@@ -60,6 +63,7 @@ class ThisComputerCard extends StatefulWidget {
     required this.passwordSet,
     required this.showPassword,
     this.onSetPassword,
+    this.showHelp = true,
     this.recheckEvery = const Duration(seconds: 10),
     this.hideAfter = const Duration(seconds: 30),
     this.watchEvery = const Duration(seconds: 2),
@@ -154,24 +158,36 @@ class _ThisComputerCardState extends State<ThisComputerCard> {
     });
   }
 
-  Widget _copyButton(Key key, String what, VoidCallback onPressed) => TextButton.icon(
-        key: key,
-        onPressed: onPressed,
-        icon: Icon(_copied == what ? Icons.check : Icons.copy, size: 18),
-        label: Text(thisComputerCopy[_copied == what ? 'copied' : 'copy']!),
+  /// One width, so "Copied" never moves what's beside it.
+  Widget _copyButton(Key key, String what, VoidCallback onPressed) => SizedBox(
+        width: 104,
+        child: TextButton.icon(
+          key: key,
+          onPressed: onPressed,
+          icon: Icon(_copied == what ? Icons.check : Icons.copy, size: 18),
+          label: Text(thisComputerCopy[_copied == what ? 'copied' : 'copy']!),
+        ),
       );
 
-  /// The label beside its value, or above it on a narrow window, so a Machine ID stays on one line.
-  Widget _line(TextTheme t, String label, List<Widget> rest) => LayoutBuilder(builder: (_, box) {
+  /// The label, its value, and what you can do with it on the card's right edge. Narrow: the label on
+  /// top, and [actions] under the value when [stack] (a password needs the whole line).
+  Widget _line(TextTheme t, String label, Widget value, List<Widget> actions, {bool stack = false}) =>
+      LayoutBuilder(builder: (_, box) {
         final name = Text(thisComputerCopy[label]!, style: t.bodyMedium?.copyWith(color: Kit.muted));
-        return box.maxWidth < 520
-            ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [name, Row(children: rest)])
-            : Row(children: [SizedBox(width: 104, child: name), ...rest]);
+        final grows = Expanded(child: Align(alignment: Alignment.centerLeft, child: value));
+        if (box.maxWidth >= 520) {
+          // One height, shown or hidden, so the eye never moves from under the pointer.
+          return SizedBox(height: 48, child: Row(children: [SizedBox(width: 104, child: name), grows, ...actions]));
+        }
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          name,
+          if (stack) ...[SizedBox(height: 32, child: value), Row(children: actions)] else Row(children: [grows, ...actions]),
+        ]);
       });
 
-  /// One width for both values, so showing the password never moves the eye from under the pointer.
-  Widget _value(Widget child) => Flexible(
-      child: SizedBox(width: 300, child: child));
+  /// On one line always: a long one gets smaller instead of breaking in two.
+  Widget _oneLine(Widget child) =>
+      FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: child);
 
   @override
   Widget build(BuildContext context) {
@@ -197,43 +213,44 @@ class _ThisComputerCardState extends State<ThisComputerCard> {
           Text(w[status]!),
         ]),
         const SizedBox(height: Kit.s4),
-        _line(t, 'id', [
-          _value(FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: SelectableText(_id.isEmpty ? '…' : machineIdGroups(_id), maxLines: 1, style: big))),
-          if (_id.isNotEmpty) _copyButton(ThisComputerCard.idCopyKey, 'id', () => _copy('id', _id)),
-        ]),
+        _line(
+          t,
+          'id',
+          _oneLine(SelectableText(_id.isEmpty ? '…' : machineIdGroups(_id), maxLines: 1, style: big)),
+          [if (_id.isNotEmpty) _copyButton(ThisComputerCard.idCopyKey, 'id', () => _copy('id', _id))],
+        ),
         const SizedBox(height: Kit.s2),
-        _line(t, 'password', [
-          if (!isSet) ...[
-            Text(w['unset']!),
-            if (widget.onSetPassword != null) ...[
-              const SizedBox(width: Kit.s3),
-              FilledButton(onPressed: widget.onSetPassword, child: Text(w['set']!)),
-            ],
-          ] else ...[
-            _value(_shown.isEmpty
+        if (isSet)
+          _line(
+            t,
+            'password',
+            _oneLine(_shown.isEmpty
                 ? Text(ThisComputerCard.dots, style: t.titleLarge, semanticsLabel: 'Password hidden')
-                : SelectableText(_shown, style: t.titleLarge?.copyWith(fontFamily: 'monospace'))),
-            _copyButton(ThisComputerCard.passwordCopyKey, 'password', _copyPassword),
-            const SizedBox(width: Kit.s1),
-            IconButton(
-              key: ThisComputerCard.eyeKey,
-              tooltip: w[_shown.isEmpty ? 'show' : 'hide'],
-              icon: Icon(_shown.isEmpty ? Icons.visibility : Icons.visibility_off),
-              onPressed: _reveal,
-            ),
-          ],
-        ]),
-        const SizedBox(height: Kit.s3),
+                : SelectableText(_shown, maxLines: 1, style: t.titleLarge?.copyWith(fontFamily: 'monospace'))),
+            [
+              IconButton(
+                key: ThisComputerCard.eyeKey,
+                tooltip: w[_shown.isEmpty ? 'show' : 'hide'],
+                icon: Icon(_shown.isEmpty ? Icons.visibility : Icons.visibility_off),
+                onPressed: _reveal,
+              ),
+              _copyButton(ThisComputerCard.passwordCopyKey, 'password', _copyPassword),
+            ],
+            stack: true,
+          )
+        else
+          _line(t, 'password', Text(w['unset']!), [
+            if (widget.onSetPassword != null)
+              FilledButton(onPressed: widget.onSetPassword, child: Text(w['set']!)),
+          ]),
+        if (widget.showHelp || _note != null) const SizedBox(height: Kit.s3),
         if (isSet && _note != null) ...[
           Text(w[_note == kShownSession ? 'session' : 'none']!),
           if (_note != kShownSession && widget.onSetPassword != null) ...[
             const SizedBox(height: Kit.s2),
             OutlinedButton(onPressed: widget.onSetPassword, child: Text(w['change']!)),
           ],
-        ] else
+        ] else if (widget.showHelp)
           Text(w['id.help']!, style: t.bodySmall),
       ]),
     );

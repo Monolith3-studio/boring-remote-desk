@@ -52,6 +52,20 @@ void main() {
     expect(find.text('Copied'), findsOneWidget);
   });
 
+  testWidgets('the longest password stays on one line, and showing it moves nothing', (tester) async {
+    const long = 'mountain-medicine-favorite-horrible-surprise-42';
+    await tester.pumpWidget(host(card(show: () async => '$kShownOk$long')));
+    await tester.pump();
+    final eye = tester.getRect(find.byKey(ThisComputerCard.eyeKey)), size = tester.getSize(find.byType(ThisComputerCard));
+    await tester.tap(find.byKey(ThisComputerCard.eyeKey));
+    await tester.pump();
+    expect(tester.getSize(find.text(long)).height, lessThan(40));
+    expect(tester.getRect(find.byKey(ThisComputerCard.eyeKey)), eye);
+    expect(tester.getSize(find.byType(ThisComputerCard)), size);
+    await tester.tap(find.byKey(ThisComputerCard.eyeKey));
+    await tester.pump();
+  });
+
   testWidgets('a narrow window keeps the Machine ID on one line, and its buttons on screen', (tester) async {
     tester.view.physicalSize = const Size(420, 700);
     tester.view.devicePixelRatio = 1;
