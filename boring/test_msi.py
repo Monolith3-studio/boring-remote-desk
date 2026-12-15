@@ -1,7 +1,7 @@
-"""Windows installer (v1.7 ticket 12): branded in the app's own kit, and CI proves its app rule.
+"""Windows installer (v1.7 ticket 12): drawn in the app icon's colours, and CI proves its app rule.
 
 Seams: the committed art in boring/msi (what rebrand.py copies into res/msi), make_art.py's
-palette as the generator states it, the app kit's tokens in flutter/lib/desktop/kit/kit.dart,
+palette as the generator states it, the app icon's colours (rebrand.py INK, PAPER, CORAL),
 and the workflow text. Stdlib only.
 
 Run: python3 -m unittest boring/test_msi.py -v
@@ -9,18 +9,19 @@ Run: python3 -m unittest boring/test_msi.py -v
 import pathlib
 import re
 import struct
+import sys
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "boring"))
+import rebrand  # noqa: E402
 MSI = ROOT / "boring" / "msi"
-KIT = ROOT / "flutter" / "lib" / "desktop" / "kit" / "kit.dart"
 WORKFLOW = ROOT / ".github" / "workflows" / "boring-build.yml"
 
 
-def kit_tokens():
-    """{name: (r, g, b)} from `static const Color name = Color(0xFFRRGGBB);` in kit.dart."""
-    return {n: tuple(bytes.fromhex(h)) for n, h in
-            re.findall(r"static const Color (\w+) = Color\(0xFF([0-9A-Fa-f]{6})\);", KIT.read_text())}
+def brand():
+    """{NAME: (r, g, b)}: the icon's colours. Not the app kit's: its screens are light since 1.9.2."""
+    return {n: tuple(bytes.fromhex(getattr(rebrand, n))) for n in ("INK", "PAPER", "CORAL")}
 
 
 def art_palette():
@@ -45,17 +46,16 @@ def bmp_pixels(path):
 
 
 class KitArt(unittest.TestCase):
-    def test_installer_palette_is_the_app_kit(self):
-        kit, art = kit_tokens(), art_palette()
-        for name in ("ink", "glass", "paper", "muted", "coral"):
-            self.assertEqual(art[name.upper()], kit[name], name)
+    def test_installer_palette_is_the_app_icons(self):
+        art = art_palette()
+        for name, rgb in brand().items():
+            self.assertEqual(art[name], rgb, name)
 
-    def test_dialog_and_banner_are_drawn_in_kit_ink_and_coral(self):
-        kit = kit_tokens()
+    def test_dialog_and_banner_are_drawn_in_the_icons_ink_and_coral(self):
         for name in ("WixUIDialogBmp.bmp", "WixUIBannerBmp.bmp"):
             px = bmp_pixels(MSI / name)
-            self.assertIn(kit["ink"], px, name)
-            self.assertIn(kit["coral"], px, name)
+            self.assertIn(brand()["INK"], px, name)
+            self.assertIn(brand()["CORAL"], px, name)
 
 
 @unittest.skipUnless(WORKFLOW.exists(), "no workflow (ticket 10); the Windows release script and its smoke test come with ticket 11")

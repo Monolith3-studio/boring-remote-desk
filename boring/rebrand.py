@@ -1964,8 +1964,8 @@ PATCHES += [
      "import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';\n"
      "import 'package:flutter_hbb/desktop/kit/kit.dart';\n"
      "import 'package:flutter_hbb/desktop/kit/password.dart';\n"
-     "import 'package:flutter_hbb/desktop/kit/simple_settings.dart';\n"
-     "import 'package:flutter_hbb/desktop/kit/tailscale.dart';\n",
+     "import 'package:flutter_hbb/desktop/kit/tailscale.dart';\n"
+     "import 'package:flutter_hbb/desktop/kit/simple_settings.dart';\n",
      "simple Settings imports"),
     (SETTINGS, "    super.build(context);\n    return Scaffold(\n"
      "      backgroundColor: Theme.of(context).colorScheme.background,\n      body: _buildBlock(\n",
