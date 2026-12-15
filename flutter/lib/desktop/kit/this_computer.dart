@@ -258,7 +258,7 @@ class SettingsButton extends StatelessWidget {
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             Icon(Icons.settings, size: 22, color: color),
             const SizedBox(width: 6),
-            Text('Settings', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: color)),
+            Text('Settings', style: TextStyle(fontSize: 14, letterSpacing: 0, fontWeight: FontWeight.w600, color: color)),
           ]),
         ),
       );
