@@ -76,9 +76,9 @@ void main() {
     expect(find.text('Not set. Someone has to be at this Mac to click Allow each time.'), findsOneWidget);
     expect(find.text(passwordCopy['choose']!), findsOneWidget);
     expect(find.text(passwordCopy['generate']!), findsOneWidget);
-    expect(find.byKey(UnattendedPasswordPanel.typedKey), findsOneWidget, reason: '1.8.1: type your own');
+    expect(find.byKey(UnattendedPasswordPanel.ownKey), findsOneWidget, reason: '1.8.1: type your own');
     await tester.pumpWidget(host(settings(passwordSet: true)));
-    expect(find.text('Set. Your other computers can get in with it when no one is here.'), findsOneWidget);
+    expect(find.text('Set. Your other computers can get in with it when no one is here. See it on the Home screen.'), findsOneWidget);
     expect(find.text(passwordCopy['change']!), findsOneWidget);
     expect(find.byKey(UnattendedPasswordPanel.typedKey), findsNothing, reason: 'never shows the one set');
   });
@@ -97,7 +97,7 @@ void main() {
     await tester.tap(find.text(passwordCopy['saved.button']!));
     await tester.pump();
     expect(find.text('Abc23defGhjk45mnPqrs'), findsNothing);
-    expect(find.text('Set. Your other computers can get in with it when no one is here.'), findsOneWidget);
+    expect(find.text('Set. Your other computers can get in with it when no one is here. See it on the Home screen.'), findsOneWidget);
   });
 
   testWidgets('Copy puts it on the clipboard and takes it off a minute later', (tester) async {
@@ -265,17 +265,21 @@ void main() {
       got.add(p);
       return '';
     })));
+    await tester.tap(find.byKey(UnattendedPasswordPanel.ownKey));
+    await tester.pump();
     await tester.enterText(find.byKey(UnattendedPasswordPanel.typedKey), 'Tr0ut-river9');
     await tester.tap(find.byKey(UnattendedPasswordPanel.saveKey));
     await tester.pump();
     expect(got, ['Tr0ut-river9']);
     expect(find.text(passwordCopy['saved']!), findsOneWidget);
     expect(find.text('Tr0ut-river9'), findsNothing);
-    expect(find.text('Set. Your other computers can get in with it when no one is here.'), findsOneWidget);
+    expect(find.text('Set. Your other computers can get in with it when no one is here. See it on the Home screen.'), findsOneWidget);
   });
 
   testWidgets('a typed password the service refuses says why and keeps the field', (tester) async {
     await tester.pumpWidget(host(settings(setPassword: (_) async => 'Use at least 8 characters.')));
+    await tester.tap(find.byKey(UnattendedPasswordPanel.ownKey));
+    await tester.pump();
     await tester.enterText(find.byKey(UnattendedPasswordPanel.typedKey), 'short1');
     await tester.tap(find.byKey(UnattendedPasswordPanel.saveKey));
     await tester.pump();
@@ -286,6 +290,8 @@ void main() {
 
   testWidgets('the typed password is hidden until Show', (tester) async {
     await tester.pumpWidget(host(settings()));
+    await tester.tap(find.byKey(UnattendedPasswordPanel.ownKey));
+    await tester.pump();
     TextField field() => tester.widget<TextField>(find.byKey(UnattendedPasswordPanel.typedKey));
     expect(field().obscureText, isTrue);
     await tester.tap(find.byTooltip(passwordCopy['show']!));

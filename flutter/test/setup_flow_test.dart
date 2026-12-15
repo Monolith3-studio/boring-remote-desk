@@ -35,10 +35,10 @@ SetupFlow flow({
   int startStep = 0,
   void Function(int)? onStep,
   VoidCallback? onDone,
-  bool welcome = false,
   bool ready = false,
   bool Function()? canMonitorInput,
   List<AccessCheck> readyChecks = const [],
+  Widget? thisComputer,
   Future<void> Function(String)? copyText,
   Future<MacAccess?> Function()? switchesNow,
   Future<bool> Function()? clearSwitches,
@@ -59,10 +59,10 @@ SetupFlow flow({
       startStep: startStep,
       onStep: onStep ?? (_) {},
       onDone: onDone ?? () {},
-      welcome: welcome,
       ready: ready,
       canMonitorInput: canMonitorInput,
       readyChecks: readyChecks,
+      thisComputer: thisComputer,
       copyText: copyText ?? (_) async {},
       switchesNow: switchesNow,
       clearSwitches: clearSwitches,
@@ -170,7 +170,6 @@ void main() {
           setPassword: (_) async => '',
           onStep: steps.add,
           onDone: () {},
-          welcome: false,
           ready: false)));
 
       on['screen'] = true;
@@ -348,7 +347,7 @@ void main() {
   });
 
   group('screen 3: Unattended Password (typed or made here, 1.8.1 decision 2)', () {
-    testWidgets('Generate one shows it once; Finish comes after "I\'ve saved it"', (tester) async {
+    testWidgets('Generate one shows it once; one click after it finishes', (tester) async {
       var made = 0, done = 0;
       await tester.pumpWidget(host(flow(
           startStep: 2,
@@ -358,7 +357,7 @@ void main() {
           },
           onDone: () => done++)));
       expect(find.text('Step 3 of 3'), findsOneWidget);
-      expect(find.byKey(UnattendedPasswordPanel.typedKey), findsOneWidget, reason: 'or type your own');
+      expect(find.byKey(UnattendedPasswordPanel.ownKey), findsOneWidget, reason: 'or type your own');
       expect(find.text(setupCopy['done']!), findsNothing);
       await tapText(tester, passwordCopy['generate']!);
       await tester.pump();
@@ -366,11 +365,7 @@ void main() {
       expect(find.text(kMade), findsOneWidget);
       expect(find.text(passwordCopy['shown.body']!), findsOneWidget);
       await tapText(tester, passwordCopy['saved.button']!);
-      await tester.pump();
-      expect(find.text(kMade), findsNothing, reason: 'shown once');
-      expect(find.text(passwordCopy['saved']!), findsOneWidget);
-      await tapText(tester, setupCopy['done']!);
-      expect(done, 1);
+      expect(done, 1, reason: '1.9.2: no second Finish');
     });
 
     testWidgets('a refusal says so, shows no password and does not finish', (tester) async {
@@ -428,6 +423,8 @@ void main() {
       await tester.pump();
       await tapText(tester, passwordCopy['confirm.replace']!);
       await tester.pump();
+      await tapText(tester, passwordCopy['own']!);
+      await tester.pump();
       await tester.enterText(find.byKey(UnattendedPasswordPanel.typedKey), 'church-sound-booth-7');
       await tapText(tester, passwordCopy['save']!);
       await tester.pump();
@@ -438,11 +435,10 @@ void main() {
 
     testWidgets('the password step alone, with Later (nothing opens it in 1.8.1)', (tester) async {
       var done = 0;
-      await tester.pumpWidget(host(flow(passwordOnly: true, welcome: true, ready: true, onDone: () => done++)));
+      await tester.pumpWidget(host(flow(passwordOnly: true, ready: true, onDone: () => done++)));
       expect(find.text(setupCopy['later.title']!), findsOneWidget);
       expect(find.text(setupCopy['later.body']!), findsOneWidget);
-      expect(find.textContaining('Step '), findsNothing, reason: 'one screen, no welcome, no step count');
-      expect(find.text(setupCopy['welcome.title']!), findsNothing);
+      expect(find.textContaining('Step '), findsNothing, reason: 'one screen, no step count');
       await tapText(tester, setupCopy['later']!);
       await tester.pump();
       expect(find.text(setupCopy['later.why']!), findsOneWidget);
@@ -481,7 +477,7 @@ void main() {
       await tester.pump();
       expect(find.text('Step 1 of 3'), findsOneWidget);
       expect(find.text('Name this computer'), findsOneWidget);
-      expect(find.text('Your other computers will list it by this name.'), findsOneWidget);
+      expect(find.text(setupCopy['name.body@windows']!), findsOneWidget);
       await tapText(tester, setupCopy['next']!);
       await tester.pump();
       expect(find.text(setupCopy['reach.title']!), findsOneWidget);
@@ -641,22 +637,21 @@ void main() {
   });
 
   // v1.7 ticket 21: opened app to Ready, then the other computer.
-  group('first run: welcome, then Ready and the other computer', () {
-    testWidgets('a welcome comes first and is not a numbered step', (tester) async {
-      await tester.pumpWidget(host(flow(welcome: true)));
+  group('first run: Ready and the other computer', () {
+    testWidgets('1.9.2: opens straight on step 1, which says how long it takes', (tester) async {
+      await tester.pumpWidget(host(flow()));
       await tester.pump();
-      expect(find.text(setupCopy['welcome.title']!), findsOneWidget);
-      expect(find.textContaining('Step '), findsNothing);
-      await tapText(tester, setupCopy['welcome.start']!);
-      await tester.pump();
-      expect(find.text(setupCopy['name.title']!), findsOneWidget);
       expect(find.text('Step 1 of 3'), findsOneWidget);
+      expect(find.textContaining('It takes about a minute'), findsOneWidget);
     });
 
-    testWidgets('no welcome when Setup comes back to a later screen', (tester) async {
-      await tester.pumpWidget(host(flow(welcome: true, startStep: 2)));
-      expect(find.text(setupCopy['welcome.title']!), findsNothing);
-      expect(find.text(setupCopy['password.title']!), findsOneWidget);
+    testWidgets("1.9.2: the last screen carries this computer's card", (tester) async {
+      await tester.pumpWidget(host(flow(
+          ready: true, passwordSet: true, startStep: 2, thisComputer: const Text('THE CARD'))));
+      expect(find.text('THE CARD'), findsNothing);
+      await tapText(tester, setupCopy['done']!);
+      await tester.pump();
+      expect(find.text('THE CARD'), findsOneWidget);
     });
 
     testWidgets('after the last step: Ready, the name it shows up as, and the download link', (tester) async {
@@ -676,7 +671,7 @@ void main() {
       expect(done, 0, reason: 'Finish on the password screen leads to Ready, not straight out');
       expect(find.text(setupCopy['ready.title']!), findsOneWidget);
       expect(find.text(setupCopy['ready.ok']!), findsOneWidget);
-      expect(find.text('On your other computer, open Boring Remote. This one shows up as “Tori Laptop”.'),
+      expect(find.text('On your other computer, open Boring Remote. This one shows up as “Tori Laptop”. Not in the list? Type the Machine ID.'),
           findsOneWidget);
       await tapText(tester, setupCopy['ready.copy']!);
       await tester.pump();

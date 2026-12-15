@@ -341,6 +341,8 @@ void main() {
     testWidgets('the row button is reachable by keyboard: Tab to it, Return opens transfer', (tester) async {
       await tester.pumpWidget(host(both()));
       await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab); // 1.9.2: outside the building, under the box
+      await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.tab); // first row
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.tab); // its button
@@ -361,6 +363,8 @@ void main() {
       }
 
       expect(side().color, Kit.muted);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);

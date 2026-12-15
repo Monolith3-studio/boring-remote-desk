@@ -500,9 +500,19 @@ WIN_SC_NAME = 'start= auto DisplayName= \\"{app_name} Service\\"'
 WIN_FW_DELETE = '    netsh advfirewall firewall delete rule name=\\"{app_name} Service\\"\n'
 PATCHES += [
     # 2026-11-02: Settings is a gear, not upstream's three-line menu icon (Mac and Windows tab bar).
-    ("flutter/lib/desktop/pages/desktop_tab_page.dart", "                  icon: IconFont.menu,\n",
-     "                  icon: Icons.settings_outlined, // boring-remote (v1.7 t17): a gear opens Settings\n",
-     "Settings button is a gear"),
+    # 1.9.2: bigger, with its name beside it (kit/this_computer.dart).
+    ("flutter/lib/desktop/pages/desktop_tab_page.dart",
+     "                child: ActionIcon(\n                  message: 'Settings',\n                  icon: IconFont.menu,\n"
+     "                  onTap: DesktopTabPage.onAddSetting,\n                  isClose: false,\n                ),\n",
+     "                // boring-remote (1.9.2): a big gear that says Settings\n"
+     "                child: SettingsButton(\n"
+     "                  onTap: DesktopTabPage.onAddSetting,\n"
+     "                  color: MyTheme.tabbar(context).selectedTextColor,\n"
+     "                ),\n",
+     "Settings button is a big gear with its name"),
+    ("flutter/lib/desktop/pages/desktop_tab_page.dart", "import 'package:flutter_hbb/consts.dart';\n",
+     "import 'package:flutter_hbb/consts.dart';\nimport 'package:flutter_hbb/desktop/kit/this_computer.dart';\n",
+     "Settings button import"),
     ("src/platform/macos.rs", H3_STAFF_ME, H3_ROOT_ME, "upstream update_me leaves the bundle root-owned (audit H3)"),
     ("src/platform/macos.rs", MAC_INSTALLED,
      MAC_INSTALLED + f"        // boring-remote (v1.7 t17): {MAC_BUNDLE}; 1.6.x's name below counts until it moves.\n"
@@ -1485,6 +1495,8 @@ MAC_HOME_METHOD = (
     "            // 1.8 (ADR 0005): this computer's Machine ID; 1.8.1: shown once the Hosted servers have it now.\n"
     "            machineId: () => bind.mainGetMyId(),\n"
     "            reachable: boringReachable,\n"
+    "            // 1.9.2: its Machine ID in big type and its password behind an eye.\n"
+    "            thisComputer: boringThisComputer(onSetPassword: DesktopTabPage.onAddSetting),\n"
     "            lan: lanMacs.macs,\n"
     "            discover: () => bind.mainDiscover(),\n"
     "            onConnect: (t) => connect(context, t),\n"
@@ -1510,6 +1522,7 @@ PATCHES += [
      "import 'package:flutter_hbb/desktop/kit/lan_macs_model.dart';\n"
      "import 'package:flutter_hbb/desktop/kit/mac_home.dart';\n"
      "import 'package:flutter_hbb/desktop/kit/tailscale.dart';\n"
+     "import 'package:flutter_hbb/desktop/kit/this_computer.dart';\n"
      "import 'package:flutter_hbb/desktop/kit/trust.dart';\n"
      "import 'package:flutter_hbb/models/peer_model.dart';\n",
      "Mac Home imports"),
@@ -2348,6 +2361,18 @@ PATCHES += [
 # Setup in place of Home until it is finished once (local option boring-setup-done); Settings
 # opens it again. Screen 1 writes the same name option Settings and LAN Discovery use.
 T06_SETUP_PAGE = (
+    "// boring-remote (1.9.2): this computer's card on Home and on Setup's last screen.\n"
+    "Widget boringThisComputer({VoidCallback? onSetPassword}) {\n"
+    f"  final name = bind.mainGetOptionSync(key: '{BORING_MAC_NAME_OPTION}');\n"
+    "  return ThisComputerCard(\n"
+    "    name: name.isNotEmpty ? name : Platform.localHostname.replaceAll('.local', ''),\n"
+    "    machineId: () => bind.mainGetMyId(),\n"
+    "    reachable: boringReachable,\n"
+    "    passwordSet: () => bind.mainGetCommonSync(key: 'permanent-password-set') == 'true',\n"
+    "    showPassword: () => bind.mainShownPassword(),\n"
+    "    onSetPassword: onSetPassword,\n"
+    "  );\n"
+    "}\n\n"
     "// boring-remote: v1.7 t06 Setup (name, see + control, Unattended Password).\n"
     "Widget boringSetupPage({required VoidCallback onDone, bool passwordOnly = false}) {\n"
     f"  const nameKey = '{BORING_MAC_NAME_OPTION}';\n"
@@ -2386,8 +2411,8 @@ T06_SETUP_PAGE = (
     "        setPassword: (p) => bind.mainSetTypedPermanentPassword(password: p),\n"
     "        passwordOnly: passwordOnly,\n"
     "        startStep: setupStartStep(bind.mainGetLocalOption(key: kSetupStepOption), screens),\n"
-    "        // v1.7 t21: a welcome on first launch only; Ready is Settings' Access line, green when it is.\n"
-    "        welcome: setupNeeded(bind.mainGetLocalOption(key: kSetupDoneOption)),\n"
+    "        // v1.7 t21: Ready is Settings' Access line, green when it is.\n"
+    "        thisComputer: passwordOnly ? null : boringThisComputer(),\n"
     "        readyChecks: boringAccessChecks(),\n"
     "        onStep: (i) => bind.mainSetLocalOption(key: kSetupStepOption, value: '$i'),\n"
     "        onDone: () async {\n"
@@ -4525,6 +4550,26 @@ PATCHES += [
     ("src/ipc.rs", _SET_PW, _SET_PW + CLEAR_MARKER, "any other password write clears the Hosted marker"),
 ]
 
+# --- 1.9.2: Home shows this computer's password behind an eye -----------------------------------
+# libs/base/src/shown_password.rs (the copy, in the person's own secure storage) and password_lock's
+# `shown` are ours. The daemon answers how many sessions are open, so it never shows during one.
+SHOWN_MOD = "pub mod shown_password; // boring-remote (1.9.2): Home's eye\n"
+SHOWN_DEP = "security-framework = \"=2.10.0\" # boring-remote (1.9.2): the login Keychain, for shown_password\n"
+_VOICE_ARM = ('                } else if name == "voice-call-input" {\n'
+              "                    value = crate::audio_service::get_voice_call_input_device();\n")
+SESSIONS_ARM = ("                } else if name == crate::password_lock::SESSIONS_CONFIG {\n"
+                "                    value = Some(crate::password_lock::authed_sessions().to_string());\n")
+_LOCK_BASE = ' "protobuf-codegen",\n "serde 1.0.228",\n "serde_derive",\n'
+PATCHES += [
+    (BASE_LIB, T30_MOD, T30_MOD + SHOWN_MOD, "base: shown_password module (1.9.2)"),
+    (BASE_TOML, "osascript = \"0.3\"\n", "osascript = \"0.3\"\n" + SHOWN_DEP, "base reads the login Keychain (1.9.2)"),
+    (BASE_TOML, "    \"fileapi\",\n", "    \"dpapi\",\n    \"fileapi\",\n", "base uses DPAPI (1.9.2)"),
+    (BASE_TOML, "    \"winbase\",\n", "    \"winbase\",\n    \"wincrypt\",\n", "base uses DPAPI's types (1.9.2)"),
+    (CARGO_LOCK, _LOCK_BASE, _LOCK_BASE.replace(' "serde 1', ' "security-framework 2.10.0",\n "serde 1'),
+     "lock: base uses security-framework (1.9.2)"),
+    ("src/ipc.rs", _VOICE_ARM, SESSIONS_ARM + _VOICE_ARM, "the daemon says how many sessions are open (1.9.2)"),
+]
+
 # --- 1.8.1: owner decisions 2 and 3, and a refusal that stays on screen -----------------------------
 # Decision 2: a typed permanent password counts the same as a generated one. The bridge call checks
 # it against src/password_lock.rs typed_password_problem (words for the person typing), and the
@@ -4537,6 +4582,13 @@ TYPED_FFI = (
     "    return crate::password_lock::set_typed(password);\n"
     "    #[cfg(target_os = \"ios\")]\n"
     "    String::from(\"Not on iPhone or iPad\")\n"
+    "}\n\n"
+    "/// boring-remote (1.9.2): Home's eye. \"ok:<password>\", or why not (src/password_lock.rs). Never logged.\n"
+    "pub fn main_shown_password() -> String {\n"
+    "    #[cfg(not(any(target_os = \"android\", target_os = \"ios\")))]\n"
+    "    return crate::password_lock::shown();\n"
+    "    #[cfg(any(target_os = \"android\", target_os = \"ios\"))]\n"
+    "    String::new()\n"
     "}\n\n"
     "/// boring-remote (1.8.1): the background service isn't running; one admin prompt reinstalls and\n"
     "/// starts it (base::bundle_move::repair, install-update.sh --repair). Mac only.\n"

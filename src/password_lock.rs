@@ -1,7 +1,8 @@
 //! Permanent-password-only access (ticket 05).
 //!
 //! - `generate`: a strong permanent password from the OS RNG. The UI shows it once, at
-//!   generate/reset; the daemon stores only its salted hash, so it is never readable again.
+//!   generate/reset; the daemon stores only its salted hash. 1.9.2: the person who set it keeps a copy in their own
+//!   secure storage (base::shown_password), shown on Home with no session open.
 //! - `refuse_login`: the permanent-only lock gone means every login is refused. No permanent
 //!   password set means no unattended access, only a click on the Target
 //!   (`base::trust::Admission::wait_for_allow`, ticket 06).
@@ -268,7 +269,8 @@ pub fn set_typed(password: String) -> String {
     if let Some(problem) = typed_password_problem(&password, &Config::get_id()) {
         return problem.to_owned();
     }
-    if crate::ui_interface::set_permanent_password_with_result(password) {
+    if crate::ui_interface::set_permanent_password_with_result(password.clone()) {
+        base::shown_password::save(&password);
         String::new()
     } else {
         SET_FAILED.to_owned()
@@ -345,11 +347,51 @@ pub fn authed_sessions() -> usize {
     crate::server::AUTHED_CONNS.lock().unwrap().len()
 }
 
+/// IPC `Data::Config` name (read only): how many sessions are open on this computer right now.
+pub const SESSIONS_CONFIG: &str = "boring-open-sessions";
+/// What [`shown`] answers when it can't give the password (kit/this_computer.dart says it in words).
+pub const SHOWN_OK: &str = "ok:";
+pub const SHOWN_SESSION: &str = "session";
+pub const SHOWN_NONE: &str = "none";
+
+/// 1.9.2, Home's eye: "ok:<password>", or why not. `sessions` is the daemon's own count; no answer
+/// counts as a session, so it never shows on a guess. The saved copy must still be the password the
+/// daemon holds the hash of, so one changed some other way is never shown as the real one.
+fn shown_with(
+    sessions: Option<usize>,
+    saved: impl FnOnce() -> Option<String>,
+    is_current: impl FnOnce(&str) -> bool,
+) -> String {
+    if sessions != Some(0) {
+        return SHOWN_SESSION.to_owned();
+    }
+    match saved() {
+        Some(pw) if is_current(&pw) => format!("{SHOWN_OK}{pw}"),
+        _ => SHOWN_NONE.to_owned(),
+    }
+}
+
+/// The bridge's read for Home's eye. Never logged.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn shown() -> String {
+    let sessions = crate::ipc::get_config(SESSIONS_CONFIG).ok().flatten().and_then(|n| n.trim().parse().ok());
+    shown_with(sessions, base::shown_password::load, |pw| {
+        if let Err(e) = crate::ipc::sync_permanent_password_storage_from_daemon() {
+            log::warn!("permanent password storage sync before showing: {e}");
+            return false;
+        }
+        let (storage, salt) = Config::get_local_permanent_password_storage_and_salt();
+        hbb_common::config::decode_permanent_password_h1_from_storage(&storage)
+            == Some(hbb_common::config::compute_permanent_password_h1(pw, &salt))
+    })
+}
+
 /// Generate, hand to the daemon, and return the password once for the UI to show.
 /// Empty if the daemon refused it. The password is never logged.
 pub fn generate_and_set() -> String {
     let pw = generate();
     if send_generated(pw.clone()) {
+        base::shown_password::save(&pw);
         pw
     } else {
         log::warn!("generated permanent password refused by the daemon");
@@ -407,6 +449,16 @@ mod tests {
             assert!(pw.bytes().all(|b| ALPHABET.contains(&b)), "{pw}");
             assert!(!pw.contains(['0', 'O', '1', 'l', 'I']), "{pw}");
         }
+    }
+
+    #[test]
+    fn the_eye_shows_only_the_current_password_and_never_during_a_session() {
+        let saved = || Some("Edit4Bay".to_owned());
+        assert_eq!(shown_with(Some(0), saved, |_| true), "ok:Edit4Bay");
+        assert_eq!(shown_with(Some(1), saved, |_| true), SHOWN_SESSION);
+        assert_eq!(shown_with(None, saved, |_| true), SHOWN_SESSION);
+        assert_eq!(shown_with(Some(0), saved, |_| false), SHOWN_NONE);
+        assert_eq!(shown_with(Some(0), || None, |_| true), SHOWN_NONE);
     }
 
     #[test]

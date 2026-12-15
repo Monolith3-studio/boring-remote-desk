@@ -115,7 +115,7 @@ class _SimpleSettingsState extends State<SimpleSettings> {
         Text('Password for when no one is here', style: t.bodySmall),
         const SizedBox(height: Kit.s2),
         Text(isSet
-            ? 'Set. Your other computers can get in with it when no one is here.'
+            ? 'Set. Your other computers can get in with it when no one is here. See it on the Home screen.'
             : 'Not set. Someone has to be at this ${KitWords.one} to click Allow each time.'),
         const SizedBox(height: Kit.s2),
         UnattendedPasswordPanel(

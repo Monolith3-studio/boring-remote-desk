@@ -6,6 +6,9 @@ import 'package:flutter/services.dart';
 
 import 'kit.dart';
 import 'lan_macs.dart';
+import 'this_computer.dart';
+
+export 'this_computer.dart' show machineIdGroups;
 
 /// One Mac on Home: the name a buyer sees, and the opaque target the caller connects to.
 class MacEntry {
@@ -94,6 +97,9 @@ class MacHome extends StatefulWidget {
   final Future<String> Function()? machineId;
   final Future<bool> Function()? reachable;
 
+  /// 1.9.2: this computer's own Machine ID and password (this_computer.dart), first on Home.
+  final Widget? thisComputer;
+
   const MacHome({
     super.key,
     required this.macs,
@@ -105,6 +111,7 @@ class MacHome extends StatefulWidget {
     this.discover,
     this.machineId,
     this.reachable,
+    this.thisComputer,
   });
 
   @override
@@ -172,12 +179,14 @@ class _MacHomeState extends State<MacHome> {
     final shown = widget.macs.where((m) => m.name.toLowerCase().contains(q)).toList();
     final here = filterLanMacs(widget.lan, q);
     final typedIp = isBareIp(q) && !widget.lan.any((m) => m.ip == q) ? q : null;
-    return Padding(
+    // 1.9.2: the whole page scrolls, so a short window never cuts this computer's card off.
+    return SingleChildScrollView(
       padding: const EdgeInsets.all(Kit.s6),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ...widget.notices,
+          if (widget.thisComputer != null) ...[widget.thisComputer!, const SizedBox(height: Kit.s5)],
           Text('Connect to a computer', style: Theme.of(context).textTheme.headlineSmall),
           const SizedBox(height: Kit.s4),
           TextField(
@@ -198,53 +207,7 @@ class _MacHomeState extends State<MacHome> {
             onChanged: (_) => setState(() {}),
             onSubmitted: _submit,
           ),
-          const SizedBox(height: Kit.s5),
-          Text('Computers', style: Theme.of(context).textTheme.bodySmall),
           const SizedBox(height: Kit.s2),
-          Expanded(
-            child: ListView(
-              children: [
-                if (typedIp != null)
-                  ListTile(
-                    leading: const Icon(Icons.arrow_forward),
-                    title: Text('Connect to $typedIp'),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Kit.radius)),
-                    hoverColor: Kit.glass,
-                    onTap: () => widget.onConnect(typedIp),
-                  ),
-                if (here.isNotEmpty) ...[
-                  Text('On this network', style: Theme.of(context).textTheme.bodySmall),
-                  for (final m in here)
-                    ListTile(
-                      leading: const Icon(Icons.lan_outlined),
-                      title: Text(m.name),
-                      subtitle: Text(m.ip, style: const TextStyle(color: Kit.muted)),
-                      trailing: _transferButton(() => m.ip),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Kit.radius)),
-                      hoverColor: Kit.glass,
-                      onTap: () => widget.onConnect(m.ip),
-                    ),
-                ],
-                if (widget.lan.isEmpty && q.isEmpty) ...[
-                  Text('On this network', style: Theme.of(context).textTheme.bodySmall),
-                  const SizedBox(height: Kit.s2),
-                  for (final line in MacHome.emptyLines()) ...[Text(line), const SizedBox(height: Kit.s2)],
-                  Text(MacHome.emptyTypeIt, style: Theme.of(context).textTheme.bodySmall),
-                  const SizedBox(height: Kit.s4),
-                ],
-                if (shown.isNotEmpty) Text('Used before', style: Theme.of(context).textTheme.bodySmall),
-                for (final m in shown)
-                  ListTile(
-                    leading: const Icon(Icons.desktop_mac_outlined),
-                    title: Text(m.name),
-                    trailing: _transferButton(() => m.target),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Kit.radius)),
-                    hoverColor: Kit.glass,
-                    onTap: () => widget.onConnect(m.target),
-                  ),
-              ],
-            ),
-          ),
           Align(
             alignment: Alignment.centerLeft,
             child: TextButton.icon(
@@ -258,6 +221,47 @@ class _MacHomeState extends State<MacHome> {
               ),
             ),
           ),
+          const SizedBox(height: Kit.s5),
+          Text('Computers', style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: Kit.s2),
+          if (typedIp != null)
+            ListTile(
+              leading: const Icon(Icons.arrow_forward),
+              title: Text('Connect to $typedIp'),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Kit.radius)),
+              hoverColor: Kit.glass,
+              onTap: () => widget.onConnect(typedIp),
+            ),
+          if (here.isNotEmpty) ...[
+            Text('On this network', style: Theme.of(context).textTheme.bodySmall),
+            for (final m in here)
+              ListTile(
+                leading: const Icon(Icons.lan_outlined),
+                title: Text(m.name),
+                subtitle: Text(m.ip, style: const TextStyle(color: Kit.muted)),
+                trailing: _transferButton(() => m.ip),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Kit.radius)),
+                hoverColor: Kit.glass,
+                onTap: () => widget.onConnect(m.ip),
+              ),
+          ],
+          if (widget.lan.isEmpty && q.isEmpty) ...[
+            Text('On this network', style: Theme.of(context).textTheme.bodySmall),
+            const SizedBox(height: Kit.s2),
+            for (final line in MacHome.emptyLines()) ...[Text(line), const SizedBox(height: Kit.s2)],
+            Text(MacHome.emptyTypeIt, style: Theme.of(context).textTheme.bodySmall),
+            const SizedBox(height: Kit.s4),
+          ],
+          if (shown.isNotEmpty) Text('Used before', style: Theme.of(context).textTheme.bodySmall),
+          for (final m in shown)
+            ListTile(
+              leading: const Icon(Icons.desktop_mac_outlined),
+              title: Text(m.name),
+              trailing: _transferButton(() => m.target),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Kit.radius)),
+              hoverColor: Kit.glass,
+              onTap: () => widget.onConnect(m.target),
+            ),
         ],
       ),
     );
@@ -389,16 +393,6 @@ class _ServiceDownNoticeState extends State<ServiceDownNotice> {
       ]),
     );
   }
-}
-
-/// 1.8: a Machine ID shown in groups of three, as people read it out.
-String machineIdGroups(String id) {
-  final b = StringBuffer();
-  for (var i = 0; i < id.length; i++) {
-    if (i > 0 && (id.length - i) % 3 == 0) b.write(' ');
-    b.write(id[i]);
-  }
-  return b.toString();
 }
 
 class OutsideBuildingSheet extends StatefulWidget {

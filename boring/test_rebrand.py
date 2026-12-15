@@ -2267,7 +2267,7 @@ class RebrandSeam(unittest.TestCase):
     REFUSED = ("a refused Machine-ID session says why, stays on screen (no auto-retry), and its close reason names it "
                "(1.8.1)")
     SERVICE = ("Home says when the background service is down, with one Start it button (one admin prompt: bundle "
-               "root's, quarantine off, both jobs reinstalled and checked), and shows the Machine ID only while the "
+               "root's, quarantine off, both jobs reinstalled and checked), and the outside sheet gives the Machine ID only while the "
                "Hosted servers have this computer (1.8.1)")
 
     def test_v181_facts_pass_after_rebrand(self):

@@ -83,9 +83,10 @@ const setupCopy = <String, String>{
   'skip.back': 'Go back',
   // Screen 1
   'name.title': 'Name this Mac',
-  'name.body': 'Your other computers will list it by this name.',
+  'name.body': "Let's get this Mac ready. It takes about a minute. First, pick the name your other computers will see.",
+  'name.body@windows':
+      "Let's get this computer ready. It takes about a minute. First, pick the name your other computers will see.",
   'name.hint': 'For example: Edit Bay 2',
-  'name.seen': "You'll see this name in the list on your other computers.",
   'name.blank': 'Type a name first.',
   'name.title@windows': 'Name this computer',
   // Screen 2 (Mac)
@@ -130,18 +131,14 @@ const setupCopy = <String, String>{
   'password.skip.why@windows': 'If you skip, someone has to be at this computer to click Allow every time. '
       'You can set it later in Settings.',
   'done': 'Finish',
-  // Before step 1 (ticket 21)
-  'welcome.title': 'Welcome to Boring Remote',
-  'welcome.body': "Let's get this Mac ready so your other computers can reach it. It takes about a minute.",
-  'welcome.body@windows': "Let's get this computer ready so your other computers can reach it. It takes about a minute.",
-  'welcome.start': 'Get started',
   // Screen 2 (Mac), third switch (ticket 21)
   'allow.input': 'Let keyboard shortcuts reach this Mac',
   'allow.input.button': 'Open Input Monitoring',
   // After the last step (ticket 21)
   'ready.title': 'Now your other computer',
   'ready.ok': 'Ready.',
-  'ready.other': 'On your other computer, open Boring Remote. This one shows up as “{name}”.',
+  'ready.other': 'On your other computer, open Boring Remote. This one shows up as “{name}”. '
+      'Not in the list? Type the Machine ID.',
   'ready.get': "Don't have Boring Remote there yet? Copy the download link and open it on that computer.",
   'ready.copy': 'Copy download link',
   'ready.copied': 'Copied',
@@ -228,13 +225,13 @@ class SetupFlow extends StatefulWidget {
   final void Function(int step) onStep;
   final VoidCallback onDone;
 
-  /// A welcome screen before step 1 (first launch). Not a numbered step.
-  final bool welcome;
-
   /// A last screen after the numbered steps: the green Ready line (from [readyChecks], the same
   /// checks as Settings' Access), the name the other computer sees, and the download link.
   final bool ready;
   final List<AccessCheck> readyChecks;
+
+  /// 1.9.2: this computer's Machine ID and password on the last screen (this_computer.dart).
+  final Widget? thisComputer;
   final Future<void> Function(String text) copyText;
 
   const SetupFlow({
@@ -259,9 +256,9 @@ class SetupFlow extends StatefulWidget {
     this.switchesNow,
     this.clearSwitches,
     this.moveOnAfter = const Duration(milliseconds: 1200),
-    this.welcome = true,
     this.ready = true,
     this.readyChecks = const [],
+    this.thisComputer,
     this.copyText = _clipboard,
   });
 
@@ -277,12 +274,10 @@ class _SetupFlowState extends State<SetupFlow> {
   final _name = TextEditingController();
   String? _error;
   bool _confirmSkip = false;
-  bool _saved = false;
   bool _seeScreen = false, _control = false, _input = false;
   String? _opened; // the pane the person clicked through to, for "Waiting for that switch"
   bool _sawMissing = false, _reading = false;
   Timer? _moveOn;
-  late bool _welcome = widget.welcome && !widget.passwordOnly && _step == 0;
   bool _ready = false, _copied = false;
   bool _reached = false, _reachFailed = false;
   Timer? _poll;
@@ -364,7 +359,7 @@ class _SetupFlowState extends State<SetupFlow> {
       a = await widget.switchesNow!();
     } catch (_) {}
     _reading = false;
-    if (!mounted || _welcome || _screen != _Screen.allow) return;
+    if (!mounted || _screen != _Screen.allow) return;
     setState(() {
       if (a == null) {
         _read();
@@ -441,7 +436,6 @@ class _SetupFlowState extends State<SetupFlow> {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    if (_welcome) return _page(t, _copy('welcome.title'), _welcomeScreen(t));
     if (_ready) return _page(t, _copy('ready.title'), _readyScreen(t));
     final (title, body) = switch (_screen) {
       _Screen.name => (_copy('name.title'), _nameScreen(t)),
@@ -501,18 +495,6 @@ class _SetupFlowState extends State<SetupFlow> {
     ]);
   }
 
-  Widget _welcomeScreen(TextTheme t) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(_copy('welcome.body')),
-          const SizedBox(height: Kit.s5),
-          _primary(_copy('welcome.start'), () {
-            setState(() => _welcome = false);
-            _enter();
-          }),
-        ],
-      );
-
   /// The name this computer was given on screen 1 (or already had, when Setup opened later).
   String get _shownAs => _name.text.trim();
 
@@ -528,6 +510,7 @@ class _SetupFlowState extends State<SetupFlow> {
           else
             AccessStatus(checks: widget.readyChecks, clearSwitches: widget.clearSwitches),
           const SizedBox(height: Kit.s4),
+          if (widget.thisComputer != null) ...[widget.thisComputer!, const SizedBox(height: Kit.s4)],
           Text(_copy('ready.other').replaceFirst('{name}', _shownAs)),
           const SizedBox(height: Kit.s4),
           Text(_copy('ready.get'), style: t.bodySmall),
@@ -560,8 +543,6 @@ class _SetupFlowState extends State<SetupFlow> {
             decoration: InputDecoration(hintText: _copy('name.hint')),
             onSubmitted: (_) => _saveName(),
           ),
-          const SizedBox(height: Kit.s3),
-          Text(_copy('name.seen'), style: t.bodySmall),
           const SizedBox(height: Kit.s5),
           _primary(_copy('next'), _saveName),
         ],
@@ -722,7 +703,7 @@ class _SetupFlowState extends State<SetupFlow> {
   }
 
   Widget _passwordScreen(TextTheme t) {
-    final isSet = _saved || widget.passwordSet;
+    final isSet = widget.passwordSet;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -733,7 +714,7 @@ class _SetupFlowState extends State<SetupFlow> {
           generate: widget.generatePassword,
           setTyped: widget.setPassword,
           copyText: widget.copyText,
-          onSaved: () => setState(() => _saved = true),
+          onSaved: _advance, // 1.9.2: one click less; a set password needs nothing more here
         ),
         const SizedBox(height: Kit.s4),
         if (isSet)

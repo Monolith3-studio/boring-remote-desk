@@ -861,7 +861,7 @@ def setup_checks(c):
         (kit, "UnattendedPasswordPanel("),
         (kit, "?Privacy_ListenEvent'"),  # t21: the third switch
         (home, "canMonitorInput: () => bind.mainIsCanInputMonitoring(prompt: false),"),
-        (home, "welcome: setupNeeded(bind.mainGetLocalOption(key: kSetupDoneOption)),"),
+        (home, "thisComputer: passwordOnly ? null : boringThisComputer(),"),  # 1.9.2
         (home, "readyChecks: boringAccessChecks(),"),
         (kit, "const kSetupDownloadUrl = "),
     ]
@@ -1864,7 +1864,8 @@ def bundle_checks(c):
 
     tab = c.read(rebrand.LOOK_TAB_PAGE)
     c.fact("Settings opens from a gear, not the three-line menu (t17)",
-           "message: 'Settings',\n                  icon: Icons.settings_outlined," in tab and "IconFont.menu" not in tab)
+           "child: SettingsButton(\n                  onTap: DesktopTabPage.onAddSetting," in tab and "IconFont.menu" not in tab
+           and "Icon(Icons.settings, size: 22" in c.read("flutter/lib/desktop/kit/this_computer.dart"))
 
     rule, fw, win = rebrand.WINDOWS_RULE, c.read("res/msi/CustomActions/FirewallRules.cpp"), c.read("src/platform/windows.rs")
     wxl = c.read(f"{MSI_DIR}/Language/Package.en-us.wxl")
@@ -2137,6 +2138,9 @@ def trust_gate(conn):
     return conn[gate:reset] if ok else ""
 
 
+SHOWN_PASSWORD = "Home's eye shows only the current password, and never while a session is open (1.9.2)"
+
+
 def password_lock_checks(c, locked):
     """Ticket 05: permanent password only, refused without one, throttled, fixed during a session."""
     c.fact("one-time password off: only the permanent password is accepted",
@@ -2210,6 +2214,18 @@ def password_lock_checks(c, locked):
            alphabet and length and int(length.group(1)) >= 16 and not set("0O1lI") & set(alphabet.group(1))
            and "OsRng" in gen and gen_with == "(0..LEN).map(|_|ALPHABET[rng.gen_range(0..ALPHABET.len())]aschar).collect()"
            and not missing, "; ".join(missing) or gen_with)
+
+    # 1.9.2: Home's eye. The daemon's session count comes first, then the saved copy against its hash.
+    show = fn_body(lock, "fn shown_with(") or lock[lock.find("fn shown_with("):]
+    read = fn_body(lock, "pub fn shown() -> String {") or ""
+    guard_at, load_at, hash_at = (show.find(s) for s in ("if sessions != Some(0) {", "match saved() {", "if is_current(&pw)"))
+    copy = c.read("libs/base/src/shown_password.rs")
+    c.fact(SHOWN_PASSWORD,
+           0 <= guard_at < load_at < hash_at and "get_config(SESSIONS_CONFIG)" in read
+           and "compute_permanent_password_h1(pw, &salt)" in read and rebrand.SESSIONS_ARM in ipc
+           and "{password}" not in copy and not re.search(r"log::\w+!\([^;]*password\b[^\" ]", copy)
+           and "mainShownPassword()" in c.read(rebrand.HOME),
+           f"order {(guard_at, load_at, hash_at)}")
 
     home = c.read(rebrand.HOME)
     dialog = fn_body(home, "void setPasswordDialog({VoidCallback? notEmptyCallback}) async {") or ""
@@ -2897,7 +2913,7 @@ def v181_checks(c):
             or "pub fn main_boring_repair_service() -> bool {" not in c.read("src/flutter_ffi.rs"):
         why.append("no admin repair reachable from the app")
     c.fact("Home says when the background service is down, with one Start it button (one admin prompt: bundle "
-           "root's, quarantine off, both jobs reinstalled and checked), and shows the Machine ID only while the "
+           "root's, quarantine off, both jobs reinstalled and checked), and the outside sheet gives the Machine ID only while the "
            "Hosted servers have this computer (1.8.1)", not why, "; ".join(why))
 
 
