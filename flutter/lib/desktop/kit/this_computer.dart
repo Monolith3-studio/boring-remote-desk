@@ -161,13 +161,13 @@ class _ThisComputerCardState extends State<ThisComputerCard> {
       );
 
   Widget _line(TextTheme t, String label, List<Widget> rest) => Row(children: [
-        SizedBox(width: 92, child: Text(thisComputerCopy[label]!, style: t.bodyMedium?.copyWith(color: Kit.muted))),
+        SizedBox(width: 104, child: Text(thisComputerCopy[label]!, style: t.bodyMedium?.copyWith(color: Kit.muted))),
         ...rest,
       ]);
 
   /// One width for both values, so showing the password never moves the eye from under the pointer.
   Widget _value(Widget child) => Flexible(
-      child: ConstrainedBox(constraints: const BoxConstraints(minWidth: 300), child: child));
+      child: SizedBox(width: 300, child: child));
 
   @override
   Widget build(BuildContext context) {

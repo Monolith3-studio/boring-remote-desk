@@ -25,17 +25,17 @@ class KitWords {
 }
 
 /// The Boring Remote kit: every colour, type and spacing token the v1.7 UI uses.
-/// Palette comes from the icon and DMG art (boring/art/icon.svg, boring/dmg/make_art.py).
+/// 1.9.2 (owner): a soft charcoal, not the icon's near-black, so the screens are easier to see.
 /// Coral is for marks only (focus, cursor, selection): never text, never a fill under text.
 class Kit {
   Kit._();
 
-  static const Color ink = Color(0xFF0C0B11); // page
-  static const Color panel = Color(0xFF19171A); // cards, sheet
-  static const Color glass = Color(0xFF211D22); // fields, hover
-  static const Color line = Color(0xFF2B2A2F); // borders
-  static const Color paper = Color(0xFFF0EFEB); // text
-  static const Color muted = Color(0xFF9B999D); // secondary text
+  static const Color ink = Color(0xFF2A2930); // page
+  static const Color panel = Color(0xFF37353E); // cards, sheet
+  static const Color glass = Color(0xFF434049); // fields, hover
+  static const Color line = Color(0xFF64606D); // borders
+  static const Color paper = Color(0xFFFAF9F6); // text
+  static const Color muted = Color(0xFFC9C6CF); // secondary text
   static const Color coral = Color(0xFFFF5949); // accent, non-text only
   static const Color ok = Color(0xFF0DBC79); // done / allowed: Setup's green checks
 
@@ -69,8 +69,8 @@ class Kit {
       ),
       textTheme: text.copyWith(
         headlineSmall: text.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
-        bodyMedium: text.bodyMedium?.copyWith(fontSize: 15),
-        bodySmall: text.bodySmall?.copyWith(color: muted, fontSize: 13),
+        bodyMedium: text.bodyMedium?.copyWith(fontSize: 16),
+        bodySmall: text.bodySmall?.copyWith(color: muted, fontSize: 14),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,

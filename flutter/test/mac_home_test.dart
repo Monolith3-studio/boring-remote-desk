@@ -77,6 +77,7 @@ void main() {
   testWidgets('clicking a Mac connects to it', (tester) async {
     final got = <String>[];
     await tester.pumpWidget(host(home(onConnect: got.add)));
+    await tester.ensureVisible(find.text('Stage Left'));
     await tester.tap(find.text('Stage Left'));
     expect(got, ['987654321']);
   });
