@@ -27,7 +27,8 @@ class KitWords {
 /// The Boring Remote kit: every colour, type and spacing token the v1.7 UI uses.
 /// 1.9.2 (owner): light, like the system's own windows. `ink` is the page and `paper` the text on it,
 /// so a filled button (paper under ink) is dark with light words.
-/// Coral is for marks only (focus, cursor, selection): never text, never a fill under text.
+/// Coral is for small marks only (cursor, selection): never text, never a fill under text. Focus is a dark
+/// outline (1.9.2): a coral one round a box looks like an error.
 class Kit {
   Kit._();
 
@@ -35,6 +36,7 @@ class Kit {
   static const Color panel = Color(0xFFF6F6F6); // cards, sheet
   static const Color glass = Color(0xFFEFEFEF); // fields, hover
   static const Color line = Color(0xFFC8C8C8); // borders
+  static const Color control = Color(0xFF8A8A8A); // a field's outline: 3:1 on the page, so it reads as a box to type in
   static const Color paper = Color(0xFF1A1A1A); // text
   static const Color muted = Color(0xFF5C5C5C); // secondary text
   static const Color coral = Color(0xFFFF5949); // accent, non-text only
@@ -48,6 +50,15 @@ class Kit {
   /// Buttons: a small corner like the system's own, not a pill (1.9.2, owner).
   static const OutlinedBorder buttonShape =
       RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(7)));
+
+  /// A quiet action on its own line: its words start on the same left edge as the text above.
+  static final ButtonStyle link = TextButton.styleFrom(
+    foregroundColor: paper,
+    padding: EdgeInsets.zero,
+    minimumSize: const Size(0, 44),
+    alignment: Alignment.centerLeft,
+  );
+  static const TextStyle linkText = TextStyle(decoration: TextDecoration.underline);
 
   /// Material spaces letters out for Roboto; the system fonts bring their own spacing.
   static TextTheme _systemSpacing(TextTheme t) {
@@ -69,7 +80,7 @@ class Kit {
     final text = _systemSpacing(base.textTheme).apply(bodyColor: paper, displayColor: paper);
     final border = OutlineInputBorder(
       borderRadius: BorderRadius.circular(radius),
-      borderSide: const BorderSide(color: line),
+      borderSide: const BorderSide(color: control),
     );
     return base.copyWith(
       scaffoldBackgroundColor: ink,
@@ -93,12 +104,12 @@ class Kit {
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: glass,
+        fillColor: ink,
         hintStyle: const TextStyle(color: muted),
         contentPadding: const EdgeInsets.symmetric(horizontal: s4, vertical: s4),
         border: border,
         enabledBorder: border,
-        focusedBorder: border.copyWith(borderSide: const BorderSide(color: coral, width: 1.5)),
+        focusedBorder: border.copyWith(borderSide: const BorderSide(color: paper, width: 2)),
       ),
       textSelectionTheme: const TextSelectionThemeData(cursorColor: coral),
       bottomSheetTheme: const BottomSheetThemeData(

@@ -1427,7 +1427,7 @@ def target_word_checks(c):
             for m in [OTHER_END_MAC.search(line)] if m]
     home_kit, home, link = c.read("flutter/lib/desktop/kit/mac_home.dart"), c.read(rebrand.HOME), c.read(DIRECT_LINK)
     why = [f"Mac about the other end: {h}" for h in hits[:8]]
-    for need in ("'Connect to a computer'", '"Type a computer\'s name or Machine ID"', "Text('Computers',"):
+    for need in ("'Connect to a computer'", '"Type a computer\'s name or Machine ID"', "Text('On this network', style: group)"):
         if need not in home_kit:
             why.append(f"Home lost {need}")
     if "To reach this $one from another network" not in c.read("flutter/lib/desktop/kit/tailscale.dart"):
@@ -1474,7 +1474,10 @@ def transfer_checks(c):
     if "transferFiles = 'Transfer files'" not in home_kit:
         why.append("the button lost its words")
     # One for each of On this network and Used before, one for the Address box, with the typed target.
-    if home_kit.count("trailing: _transferButton(") != 2 or "_transferButton(() => _typedTarget(" not in home_kit:
+    # 1.9.2: _actions pairs it with Connect, which dials the same target.
+    if home_kit.count("trailing: _actions(") != 2 or "_actions(() => _typedTarget(" not in home_kit \
+            or "final transfer = _transferButton(target, key: transferKey);" not in home_kit \
+            or "void go() => widget.onConnect(target());" not in home_kit:
         why.append("a list or the Address box has no Transfer files")
     c.fact(TRANSFER_HOME, not why, "; ".join(why))
 

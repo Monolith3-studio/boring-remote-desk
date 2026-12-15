@@ -82,7 +82,7 @@ void main() {
   testWidgets('Mac build Home says computer about the Target, Mac about this one', (tester) async {
     await tester.pumpWidget(host(home(list: const [])));
     expect(find.text('Connect to a computer'), findsOneWidget);
-    expect(find.text('Computers'), findsOneWidget);
+    expect(find.text('On this network'), findsOneWidget);
     final hint = tester.widget<TextField>(find.byKey(MacHome.addressKey)).decoration?.hintText;
     expect(hint, "Type a computer's name or Machine ID");
     expect(tester.widgetList<Text>(find.byType(Text))
@@ -273,6 +273,18 @@ void main() {
       expect(control, isEmpty);
     });
 
+    testWidgets('every row and the box say Connect, and it connects', (tester) async {
+      await tester.pumpWidget(host(both()));
+      expect(find.text('Connect'), findsNWidgets(2));
+      await tester.tap(find.text('Connect').first);
+      expect(control, ['10.0.4.7']);
+      await tester.enterText(find.byKey(MacHome.addressKey), '192.168.1.40');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Connect'));
+      expect(control, ['10.0.4.7', '192.168.1.40']);
+      expect(transfer, isEmpty);
+    });
+
     testWidgets('clicking the row still means control', (tester) async {
       await tester.pumpWidget(host(both()));
       await tester.tap(find.text('stage-left'));
@@ -294,21 +306,21 @@ void main() {
       expect(control, isEmpty);
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
-    testWidgets('keyboard focus on the button is visible: a coral border', (tester) async {
+    testWidgets('keyboard focus on the button is visible: a dark border', (tester) async {
       await tester.pumpWidget(host(both()));
       await tester.pump();
       BorderSide side() {
         final material = tester.widget<Material>(
-            find.descendant(of: find.byType(OutlinedButton).first, matching: find.byType(Material)).first);
+            find.descendant(of: find.widgetWithText(TextButton, 'Transfer files').first, matching: find.byType(Material)).first);
         return (material.shape! as OutlinedBorder).side;
       }
 
-      expect(side().color, Kit.muted);
+      expect(side(), BorderSide.none);
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pumpAndSettle();
-      expect(side().color, Kit.coral);
+      expect(side().color, Kit.paper);
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
     testWidgets('the address box offers it once something is typed: the same target Return would dial',

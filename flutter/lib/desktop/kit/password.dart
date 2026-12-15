@@ -18,13 +18,13 @@ const passwordCopy = <String, String>{
   'typed.hint': 'At least 8 characters, with a letter and a number',
   'show': 'Show',
   'hide': 'Hide',
-  'save': 'Save',
+  'save': 'Save password',
   'generate': 'Make a password for me',
   'change': 'Change password',
   'confirm.title': 'Replace the password?',
   'confirm.body': 'Every computer that saved the old one will need the new one.',
   'confirm.trusted': 'Also remove every Trusted Controller',
-  'confirm.replace': 'Replace',
+  'confirm.replace': 'Replace password',
   'confirm.cancel': 'Cancel',
   'shown.title': 'Your new password',
   'shown.body': "Your other computers need this to get in. You can see it again on the Home screen.",
@@ -37,7 +37,7 @@ const passwordCopy = <String, String>{
 };
 
 /// The Unattended Password (1.8 ticket 05, 1.8.1 owner decision 2): type your own, or Boring Remote
-/// makes one (20 characters from the OS's random source) and shows it here with Copy. The service
+/// makes one (words and a number from the OS's random source) and shows it here with Copy. The service
 /// keeps only its salted hash; 1.9.2 keeps a copy for Home's eye in this person's own secure storage
 /// (src/shown_password.rs). A typed one has to
 /// pass the service's rules (8+ characters, a letter and a digit, not trivially weak, not the
@@ -189,8 +189,9 @@ class _UnattendedPasswordPanelState extends State<UnattendedPasswordPanel> {
       if (!_own)
         TextButton(
             key: UnattendedPasswordPanel.ownKey,
+            style: Kit.link,
             onPressed: () => setState(() => _own = true),
-            child: Text(w['own']!))
+            child: Text(w['own']!, style: Kit.linkText))
       else ...[
         const SizedBox(height: Kit.s2),
         TextField(

@@ -343,12 +343,12 @@ class RebrandSeam(unittest.TestCase):
 
     def test_a_list_without_the_button_fails_check(self):
         self.rebrand()
-        self.edit("flutter/lib/desktop/kit/mac_home.dart", "trailing: _transferButton(() => m.ip),\n", "")
+        self.edit("flutter/lib/desktop/kit/mac_home.dart", "trailing: _actions(() => m.ip),\n", "")
         self.assert_check_fails(check.TRANSFER_HOME)
 
     def test_address_box_without_the_button_fails_check(self):
         self.rebrand()
-        self.edit("flutter/lib/desktop/kit/mac_home.dart", "_transferButton(() => _typedTarget(_address.text)", "_transferButton(() => ''")
+        self.edit("flutter/lib/desktop/kit/mac_home.dart", "_actions(() => _typedTarget(_address.text)", "_actions(() => ''")
         self.assert_check_fails(check.TRANSFER_HOME)
 
     def test_a_transfer_skipping_the_trust_gate_fails_check(self):

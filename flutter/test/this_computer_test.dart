@@ -52,6 +52,17 @@ void main() {
     expect(find.text('Copied'), findsOneWidget);
   });
 
+  testWidgets('a narrow window keeps the Machine ID on one line, and its buttons on screen', (tester) async {
+    tester.view.physicalSize = const Size(420, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(host(card()));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(tester.getSize(find.text('123 456 789')).height, lessThan(60));
+    expect(tester.getRect(find.byKey(ThisComputerCard.eyeKey)).right, lessThanOrEqualTo(420));
+  });
+
   testWidgets('not reachable: the ID stays and says so, then turns Ready by itself', (tester) async {
     var up = false;
     await tester.pumpWidget(host(card(reachable: () async => up)));

@@ -32,7 +32,6 @@ void main() {
     KitWords.windows();
     await tester.pumpWidget(host(MacHome(macs: const [], onConnect: (_) {})));
     expect(find.text('Connect to a computer'), findsOneWidget);
-    expect(find.text('Computers'), findsOneWidget);
     expect(find.text('No other computers found on this network yet.'), findsOneWidget);
     expect(find.text('1. Open Boring Remote on the other computer and finish its Setup.'), findsOneWidget);
     expect(texts(tester).where((s) => s.replaceAll('Machine ID', '').contains('Mac')), isEmpty); // 1.8: "Machine ID" is the glossary term
@@ -44,7 +43,7 @@ void main() {
       set();
       await tester.pumpWidget(host(MacHome(macs: const [], onConnect: (_) {})));
       expect(find.text('Connect to a computer'), findsOneWidget);
-      expect(find.text('Computers'), findsOneWidget);
+      expect(find.text('On this network'), findsOneWidget);
     }
   });
 

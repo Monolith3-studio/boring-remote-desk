@@ -154,16 +154,20 @@ class _ThisComputerCardState extends State<ThisComputerCard> {
     });
   }
 
-  Widget _copyButton(Key key, String what, VoidCallback onPressed) => OutlinedButton(
+  Widget _copyButton(Key key, String what, VoidCallback onPressed) => TextButton.icon(
         key: key,
         onPressed: onPressed,
-        child: Text(thisComputerCopy[_copied == what ? 'copied' : 'copy']!),
+        icon: Icon(_copied == what ? Icons.check : Icons.copy, size: 18),
+        label: Text(thisComputerCopy[_copied == what ? 'copied' : 'copy']!),
       );
 
-  Widget _line(TextTheme t, String label, List<Widget> rest) => Row(children: [
-        SizedBox(width: 104, child: Text(thisComputerCopy[label]!, style: t.bodyMedium?.copyWith(color: Kit.muted))),
-        ...rest,
-      ]);
+  /// The label beside its value, or above it on a narrow window, so a Machine ID stays on one line.
+  Widget _line(TextTheme t, String label, List<Widget> rest) => LayoutBuilder(builder: (_, box) {
+        final name = Text(thisComputerCopy[label]!, style: t.bodyMedium?.copyWith(color: Kit.muted));
+        return box.maxWidth < 520
+            ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [name, Row(children: rest)])
+            : Row(children: [SizedBox(width: 104, child: name), ...rest]);
+      });
 
   /// One width for both values, so showing the password never moves the eye from under the pointer.
   Widget _value(Widget child) => Flexible(
@@ -174,7 +178,7 @@ class _ThisComputerCardState extends State<ThisComputerCard> {
     final t = Theme.of(context).textTheme;
     final w = thisComputerCopy;
     final big = t.headlineMedium?.copyWith(
-        fontWeight: FontWeight.w700, fontFeatures: const [FontFeature.tabularFigures()]);
+        fontSize: 36, height: 1.2, fontWeight: FontWeight.w400, fontFeatures: const [FontFeature.tabularFigures()]);
     final isSet = widget.passwordSet();
     final status = _reachable == null ? 'checking' : (_reachable! ? 'ready' : 'offline');
     return Container(
@@ -194,7 +198,10 @@ class _ThisComputerCardState extends State<ThisComputerCard> {
         ]),
         const SizedBox(height: Kit.s4),
         _line(t, 'id', [
-          _value(SelectableText(_id.isEmpty ? '…' : machineIdGroups(_id), style: big)),
+          _value(FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: SelectableText(_id.isEmpty ? '…' : machineIdGroups(_id), maxLines: 1, style: big))),
           if (_id.isNotEmpty) _copyButton(ThisComputerCard.idCopyKey, 'id', () => _copy('id', _id)),
         ]),
         const SizedBox(height: Kit.s2),

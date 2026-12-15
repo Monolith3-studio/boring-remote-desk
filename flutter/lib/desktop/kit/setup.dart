@@ -477,8 +477,9 @@ class _SetupFlowState extends State<SetupFlow> {
       return Align(
         alignment: Alignment.centerLeft,
         child: TextButton(
+          style: Kit.link,
           onPressed: () => setState(() => _confirmSkip = true),
-          child: Text(label ?? _copy('skip')),
+          child: Text(label ?? _copy('skip'), style: Kit.linkText),
         ),
       );
     }

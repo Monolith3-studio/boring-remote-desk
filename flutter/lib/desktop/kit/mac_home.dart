@@ -58,6 +58,9 @@ class MacHome extends StatefulWidget {
   /// boring-remote (v1.7 t29): the button that opens a transfer-only connection, with no remote screen.
   static const transferFiles = 'Transfer files';
 
+  /// 1.9.2: the row connects; this says so.
+  static const connect = 'Connect';
+
   /// What Home says while no other Boring Remote has answered on this network (ticket 21).
   static List<String> emptyLines() => [
         'No other computers found on this network yet.',
@@ -143,24 +146,39 @@ class _MacHomeState extends State<MacHome> {
   }
 
   /// boring-remote (v1.7 t29): the row or the box means control; this button means transfer only.
-  /// Coral marks keyboard focus, as it does on the Address box.
+  /// A dark outline marks keyboard focus, as it does on the Address box.
   Widget? _transferButton(String Function() target, {Key? key}) {
     final open = widget.onTransferFiles;
     if (open == null) return null;
-    return OutlinedButton(
+    return TextButton(
       key: key,
       style: ButtonStyle(
-        side: WidgetStateProperty.resolveWith((states) => BorderSide(
-            color: states.contains(WidgetState.focused) ? Kit.coral : Kit.muted,
-            width: states.contains(WidgetState.focused) ? 1.5 : 1)),
+        foregroundColor: const WidgetStatePropertyAll(Kit.muted),
+        side: WidgetStateProperty.resolveWith((states) =>
+            states.contains(WidgetState.focused) ? const BorderSide(color: Kit.paper, width: 2) : BorderSide.none),
       ),
       onPressed: () => open(target()),
       child: const Text(MacHome.transferFiles),
     );
   }
 
+  /// A computer's two actions: Connect, and transfer quieter beside it. On a narrow window a row keeps
+  /// only transfer (clicking the row connects), so the name still has room.
+  Widget _actions(String Function() target, {Key? transferKey, bool main = false}) {
+    final transfer = _transferButton(target, key: transferKey);
+    void go() => widget.onConnect(target());
+    if (!main && transfer != null && MediaQuery.sizeOf(context).width < 600) return transfer;
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      if (transfer != null) ...[transfer, const SizedBox(width: Kit.s2)],
+      main
+          ? FilledButton(onPressed: go, child: const Text(MacHome.connect))
+          : OutlinedButton(onPressed: go, child: const Text(MacHome.connect)),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final group = Theme.of(context).textTheme.titleMedium;
     final q = _address.text.trim().toLowerCase();
     final shown = widget.macs.where((m) => m.name.toLowerCase().contains(q)).toList();
     final here = filterLanMacs(widget.lan, q);
@@ -183,19 +201,17 @@ class _MacHomeState extends State<MacHome> {
               hintText: "Type a computer's name or Machine ID",
               prefixIcon: const Icon(Icons.search, color: Kit.muted),
               // boring-remote (v1.7 t29): Return is control, this is transfer, for the same target.
-              suffixIcon: q.isEmpty || widget.onTransferFiles == null
+              suffixIcon: q.isEmpty
                   ? null
                   : Padding(
                       padding: const EdgeInsets.only(right: Kit.s2),
-                      child: _transferButton(() => _typedTarget(_address.text), key: MacHome.addressTransferKey),
+                      child: _actions(() => _typedTarget(_address.text), transferKey: MacHome.addressTransferKey, main: true),
                     ),
             ),
             onChanged: (_) => setState(() {}),
             onSubmitted: _submit,
           ),
-          const SizedBox(height: Kit.s5),
-          Text('Computers', style: Theme.of(context).textTheme.bodySmall),
-          const SizedBox(height: Kit.s2),
+          const SizedBox(height: Kit.s6),
           if (typedIp != null)
             ListTile(
               leading: const Icon(Icons.arrow_forward),
@@ -205,31 +221,34 @@ class _MacHomeState extends State<MacHome> {
               onTap: () => widget.onConnect(typedIp),
             ),
           if (here.isNotEmpty) ...[
-            Text('On this network', style: Theme.of(context).textTheme.bodySmall),
+            Text('On this network', style: group),
             for (final m in here)
               ListTile(
                 leading: const Icon(Icons.lan_outlined),
                 title: Text(m.name),
                 subtitle: Text(m.ip, style: const TextStyle(color: Kit.muted)),
-                trailing: _transferButton(() => m.ip),
+                trailing: _actions(() => m.ip),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Kit.radius)),
                 hoverColor: Kit.glass,
                 onTap: () => widget.onConnect(m.ip),
               ),
           ],
           if (widget.lan.isEmpty && q.isEmpty) ...[
-            Text('On this network', style: Theme.of(context).textTheme.bodySmall),
+            Text('On this network', style: group),
             const SizedBox(height: Kit.s2),
             for (final line in MacHome.emptyLines()) ...[Text(line), const SizedBox(height: Kit.s2)],
             Text(MacHome.emptyTypeIt, style: Theme.of(context).textTheme.bodySmall),
             const SizedBox(height: Kit.s4),
           ],
-          if (shown.isNotEmpty) Text('Used before', style: Theme.of(context).textTheme.bodySmall),
+          if (shown.isNotEmpty) ...[
+            if (here.isNotEmpty) const SizedBox(height: Kit.s5),
+            Text('Used before', style: group),
+          ],
           for (final m in shown)
             ListTile(
               leading: const Icon(Icons.desktop_mac_outlined),
               title: Text(m.name),
-              trailing: _transferButton(() => m.target),
+              trailing: _actions(() => m.target),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Kit.radius)),
               hoverColor: Kit.glass,
               onTap: () => widget.onConnect(m.target),

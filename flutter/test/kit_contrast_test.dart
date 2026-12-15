@@ -19,6 +19,7 @@ void main() {
       expect(ratio(Kit.muted, surface), greaterThan(4.5));
       expect(ratio(Kit.ok, surface), greaterThan(4.5)); // Setup says "On" in it
     }
+    expect(ratio(Kit.control, Kit.ink), greaterThan(3)); // a field's outline
     expect(ratio(Kit.paper, Kit.line), greaterThan(7)); // a selected row, a chat bubble
   });
 

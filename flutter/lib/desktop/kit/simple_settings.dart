@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -112,7 +114,7 @@ class _SimpleSettingsState extends State<SimpleSettings> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Password for when no one is here', style: t.bodySmall),
+        Text('Password for when no one is here', style: t.titleMedium),
         const SizedBox(height: Kit.s2),
         Text(isSet
             ? 'Set. Your other computers can get in with it when no one is here. See it on the Home screen.'
@@ -134,7 +136,7 @@ class _SimpleSettingsState extends State<SimpleSettings> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Set up another computer', style: t.bodySmall),
+        Text('Set up another computer', style: t.titleMedium),
         const SizedBox(height: Kit.s2),
         Text('1. On the other computer, open theboringremote.com/download and download Boring Remote.'),
         const SizedBox(height: Kit.s1),
@@ -166,12 +168,13 @@ class _SimpleSettingsState extends State<SimpleSettings> {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    return ListView(
-      padding: const EdgeInsets.all(Kit.s6),
+    // 1.9.2: no wider than it reads, so on a big window a switch stays near its words.
+    return LayoutBuilder(builder: (context, box) => ListView(
+      padding: EdgeInsets.fromLTRB(Kit.s6, Kit.s6, math.max(Kit.s6, box.maxWidth - 720 - Kit.s6), Kit.s6),
       children: [
         Text('Settings', style: t.headlineSmall),
         const SizedBox(height: Kit.s5),
-        Text("This ${KitWords.one}'s name", style: t.bodySmall),
+        Text("This ${KitWords.one}'s name", style: t.titleMedium),
         const SizedBox(height: Kit.s2),
         TextField(
           key: SimpleSettings.nameKey,
@@ -249,7 +252,7 @@ class _SimpleSettingsState extends State<SimpleSettings> {
         ],
         if (widget.advanced.isNotEmpty) ...[
           const SizedBox(height: Kit.s5),
-          Text('Advanced', style: t.bodySmall),
+          Text('Advanced', style: t.titleMedium),
           const SizedBox(height: Kit.s2),
           for (final l in widget.advanced)
             ListTile(
@@ -261,6 +264,6 @@ class _SimpleSettingsState extends State<SimpleSettings> {
             ),
         ],
       ],
-    );
+    ));
   }
 }
