@@ -1693,6 +1693,9 @@ def home_checks(c):
         why.append("buildBoringHome does not hand MacHome this computer's Tailscale address")
     if "machineId: () => bind.mainGetMyId()," not in home or "serverId" in home:
         why.append("the Machine ID isn't the service's own")
+    card = fn_body(c.read(rebrand.HOME), "Widget boringThisComputer({VoidCallback? onSetPassword}) {") or ""
+    if "machineId: () => bind.mainGetMyId()," not in card:  # 1.9.2
+        why.append("Home's card: the Machine ID isn't the service's own")
     if not 0 <= sheet.find("..._machineId(t, one),") < sheet.find("if (snap.connectionState != ConnectionState.done)"):
         why.append("the sheet doesn't lead with the Machine ID")
     why += [f"tailscale.dart range is not rebrand.TAILNET: {e}" for e in tailnet_dart() if e not in kit]
