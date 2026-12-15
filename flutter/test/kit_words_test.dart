@@ -30,22 +30,19 @@ void main() {
 
   testWidgets('Windows Home says computer, never Mac', (tester) async {
     KitWords.windows();
-    await tester.pumpWidget(host(MacHome(macs: const [], tailscaleAddress: () async => null, onConnect: (_) {})));
+    await tester.pumpWidget(host(MacHome(macs: const [], onConnect: (_) {})));
     expect(find.text('Connect to a computer'), findsOneWidget);
     expect(find.text('Computers'), findsOneWidget);
     expect(find.text('No other computers found on this network yet.'), findsOneWidget);
     expect(find.text('1. Open Boring Remote on the other computer and finish its Setup.'), findsOneWidget);
     expect(texts(tester).where((s) => s.replaceAll('Machine ID', '').contains('Mac')), isEmpty); // 1.8: "Machine ID" is the glossary term
-    await tester.tap(find.text('Connect from outside the building'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('pick this computer by name'), findsOneWidget);
   });
 
   // v1.7 t26: the Target says computer on both builds; only this machine's word differs.
   testWidgets('Mac and Windows Home read the same about the Target', (tester) async {
     for (final set in [KitWords.mac, KitWords.windows]) {
       set();
-      await tester.pumpWidget(host(MacHome(macs: const [], tailscaleAddress: () async => null, onConnect: (_) {})));
+      await tester.pumpWidget(host(MacHome(macs: const [], onConnect: (_) {})));
       expect(find.text('Connect to a computer'), findsOneWidget);
       expect(find.text('Computers'), findsOneWidget);
     }

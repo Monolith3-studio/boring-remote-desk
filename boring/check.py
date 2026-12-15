@@ -28,6 +28,7 @@ import base64
 import codecs
 import hashlib
 import json
+import math
 import pathlib
 import plistlib
 import re
@@ -1426,10 +1427,11 @@ def target_word_checks(c):
             for m in [OTHER_END_MAC.search(line)] if m]
     home_kit, home, link = c.read("flutter/lib/desktop/kit/mac_home.dart"), c.read(rebrand.HOME), c.read(DIRECT_LINK)
     why = [f"Mac about the other end: {h}" for h in hits[:8]]
-    for need in ("'Connect to a computer'", '"Type a computer\'s name or Machine ID"', "Text('Computers',",
-                 "To reach this $one from another network", "pick this $one by name"):
+    for need in ("'Connect to a computer'", '"Type a computer\'s name or Machine ID"', "Text('Computers',"):
         if need not in home_kit:
             why.append(f"Home lost {need}")
+    if "To reach this $one from another network" not in c.read("flutter/lib/desktop/kit/tailscale.dart"):
+        why.append("the Tailscale steps lost this machine's own word")
     if "'Unnamed Mac'" in home or "KitWords.unnamed" not in home:
         why.append("an unnamed recent says Mac")
     if "{Mac" in c.read("flutter/lib/desktop/kit/kit_look.dart"):
@@ -1683,23 +1685,21 @@ def tailnet_dart():
 
 
 def home_checks(c):
-    """v1.7 review: Home, Settings and copy. 1.8 (ADR 0005 hosted): outside the building is this
-    computer's Machine ID first, from the service, with its Tailscale address as the backup path."""
+    """v1.7 review: Home, Settings and copy. 1.9.2: Home's card gives this computer's Machine ID, from the
+    service; its Tailscale address, the backup way in, is in Settings (ADR 0005 hosted, 0004)."""
     home = fn_body(c.read(rebrand.HOME), "  Widget buildBoringHome(BuildContext context) {") or ""
     kit = c.read("flutter/lib/desktop/kit/tailscale.dart")
-    sheet = c.read("flutter/lib/desktop/kit/mac_home.dart")
+    settings = fn_body(c.read(rebrand.SETTINGS), "  Widget buildBoringSettings(BuildContext context) {") or ""
     why = []
-    if "MacHome(" not in home or "tailscaleAddress: thisTailscaleAddress," not in home:
-        why.append("buildBoringHome does not hand MacHome this computer's Tailscale address")
-    if "machineId: () => bind.mainGetMyId()," not in home or "serverId" in home:
-        why.append("the Machine ID isn't the service's own")
+    if "MacHome(" not in home or "thisComputer: boringThisComputer(" not in home or "serverId" in home:
+        why.append("Home doesn't open with this computer's card")
+    if "showTailscaleSheet(this.context)" not in settings or "address = thisTailscaleAddress}" not in kit:
+        why.append("Settings doesn't open the Tailscale steps with this computer's own address")
     card = fn_body(c.read(rebrand.HOME), "Widget boringThisComputer({VoidCallback? onSetPassword}) {") or ""
     if "machineId: () => bind.mainGetMyId()," not in card:  # 1.9.2
         why.append("Home's card: the Machine ID isn't the service's own")
-    if not 0 <= sheet.find("..._machineId(t, one),") < sheet.find("if (snap.connectionState != ConnectionState.done)"):
-        why.append("the sheet doesn't lead with the Machine ID")
     why += [f"tailscale.dart range is not rebrand.TAILNET: {e}" for e in tailnet_dart() if e not in kit]
-    c.fact("Home's outside-the-building sheet gives this computer's Machine ID, then its Tailscale address (ADR 0005)",
+    c.fact("Home's card gives this computer's Machine ID; Settings gives its Tailscale address (ADR 0005, 1.9.2)",
            not why, "; ".join(why))
 
     # Ticket 05 follow-up: the Quality pick names High Efficiency while it is on, and a hand pick
@@ -1943,10 +1943,10 @@ def look_checks(c):
     off += [f"{rel}: coral text" for rel in LOOK_KIT if not c.read(rel) or LOOK_CORAL_TEXT.search(c.read(rel))]
     for needle in ("final ThemeData boringKitTheme = kitLook(Kit.theme())",
                    f"{gate} ? Theme(key: key, data: boringKitTheme, child: child) : child;",
-                   f"if {gate} return ThemeMode.dark;"):
+                   f"if {gate} return ThemeMode.light;"):
         if needle not in common:
             off.append(f"common.dart: no {needle[:48]}")
-    c.fact("look kit wired: Mac and Windows run the dark kit, kit look files use kit tokens, coral never text",
+    c.fact("look kit wired: Mac and Windows run the light kit, kit look files use kit tokens, coral never text",
            not off, "; ".join(off[:10]))
 
     # Dialogs: the kit branch of msgboxContent comes before RustDesk's coloured icons.
@@ -1981,7 +1981,7 @@ def look_checks(c):
         (c.read(rebrand.LOOK_TAB_PAGE), "page: boringKit(\n              DesktopSettingPage("),
         (card, "return KitSection(title: translate(title)"),
         (settings, "return KitTabRow("),
-        (settings, f"if {gate} return const Offstage(); // boring-remote: the kit is always dark"),
+        (settings, f"if {gate} return const Offstage(); // boring-remote: the kit has one look"),
     ] if n not in text]
     if card.find("return KitSection(") > card.find("Card(\n") >= 0:
         missing.append("_Card builds RustDesk's card before the kit section")
@@ -2206,17 +2206,20 @@ def password_lock_checks(c, locked):
                      r"\s*log::warn!\([^)]*\);\s*return;\s*\}\s*let \(config, config2\) = \*configs;", ipc)
     c.fact("a remote session can't replace the whole config (Data::SyncConfig refused)", sync is not None)
 
-    alphabet = re.search(r'pub const ALPHABET: &\[u8\] = b"([^"]*)";', lock)
-    length = re.search(r"pub const LEN: usize = (\d+);", lock)
+    words = [w for w in c.read("src/password_words.txt").splitlines() if w and not w.startswith("#")]
+    count = re.search(r"pub const WORDS: usize = (\d+);", lock)
+    bits = int(count.group(1)) * math.log2(len(set(words))) + math.log2(90) if count and words else 0
     gen = fn_body(lock, "pub fn generate() -> String {") or ""
     gen_with = re.sub(r"\s+", "", fn_body(lock, "pub fn generate_with<R: Rng>(rng: &mut R) -> String {") or "")
     hooks = [("src/lib.rs", "mod password_lock;"), ("src/flutter_ffi.rs", "pub fn main_generate_permanent_password()"),
              (rebrand.HOME, "showGeneratedPasswordOnce(pass)")]
     missing = [f"{rel}: {needle}" for rel, needle in hooks if needle not in c.read(rel)]
-    c.fact("generated password: OS RNG, 16+ characters, no look-alike characters, wired to Set Password",
-           alphabet and length and int(length.group(1)) >= 16 and not set("0O1lI") & set(alphabet.group(1))
-           and "OsRng" in gen and gen_with == "(0..LEN).map(|_|ALPHABET[rng.gen_range(0..ALPHABET.len())]aschar).collect()"
-           and not missing, "; ".join(missing) or gen_with)
+    c.fact("generated password: OS RNG, words and a number worth 60+ bits, wired to Set Password",
+           bits >= 60 and len(set(words)) == len(words) and all(re.fullmatch("[a-z]{3,8}", w) for w in words)
+           and "OsRng" in gen
+           and gen_with == 'letlist=words();letpicked:Vec<&str>=(0..WORDS).map(|_|list[rng.gen_range(0..list.len())]).collect();'
+                           'format!("{}-{}",picked.join("-"),rng.gen_range(10..100))'
+           and not missing, "; ".join(missing) or f"{bits:.0f} bits, {gen_with}")
 
     # 1.9.2: Home's eye. The daemon's session count comes first, then the saved copy against its hash.
     show = fn_body(lock, "fn shown_with(") or lock[lock.find("fn shown_with("):]
@@ -2840,7 +2843,7 @@ def first_launch_checks(c):
            key and opt and key.group(1) in protected and arm and clear
            and -1 not in order and order == sorted(order)
            and allowed == ("!change_disabled&&config_write_allowed(GENERATED_CONFIG,remote_sessions)"
-                           "&&password.len()==LEN&&password.bytes().all(|b|ALPHABET.contains(&b))")
+                           "&&is_generated_shape(password)")
            and all(0 <= p < guard.find("if remote_sessions == 0") for p in pinned)
            and "ifsend_generated(pw.clone()){" in gen and "set_permanent_password" not in gen,
            f"protected {protected}, generated arm {arm is not None}, typed clears {clear is not None}, "
@@ -2893,7 +2896,7 @@ def v181_checks(c):
            and "self.send_close_reason(&mut peer, crate::client::boring_close_reason(why)).await;" in io)
 
     home = c.read(rebrand.HOME)
-    mac = c.read("flutter/lib/desktop/kit/mac_home.dart")
+    card = c.read("flutter/lib/desktop/kit/this_computer.dart")
     script = c.read("src/platform/privileges_scripts/install-update.sh")
     move = strip_tests_and_comments(c.read("libs/base/src/bundle_move.rs"))
     repair = script[script.find('if [ "${1:-}" = --repair ]; then'):]
@@ -2902,10 +2905,10 @@ def v181_checks(c):
     notices = home.find("ServiceDownNotice(isDown: boringServiceDown, start: boringStartService),")
     if not 0 <= notices < home.find("AccessSummary(checks: boringAccessChecks()),", notices):
         why.append("Home doesn't say the service is down ahead of the switches")
-    if "reachable: boringReachable," not in home or "hostedOn" in home + mac:
-        why.append("the Machine ID sheet doesn't wait for the Hosted servers to have this computer")
-    if "if (_reachable == false) {" not in mac or "machineIdOfflineWords(one)" not in mac:
-        why.append("the Machine ID shows while this computer can't be reached")
+    if "reachable: boringReachable," not in home or "hostedOn" in home + card:
+        why.append("Home's card doesn't ask whether the Hosted servers have this computer")
+    if "_reachable == null ? 'checking' : (_reachable! ? 'ready' : 'offline')" not in card:
+        why.append("Home's card says Ready while this computer can't be reached")
     steps = [repair.find(n) for n in ('lock_bundle "$APP"', "xattr -dr com.apple.quarantine", "--write-plists",
                                       "daemon_in", 'job_up "system/$SERVICE_LABEL"',
                                       "agent_out", "agent_in", 'job_up "gui/$CONSOLE_UID/$AGENT_LABEL"',
@@ -2916,7 +2919,7 @@ def v181_checks(c):
             or "pub fn main_boring_repair_service() -> bool {" not in c.read("src/flutter_ffi.rs"):
         why.append("no admin repair reachable from the app")
     c.fact("Home says when the background service is down, with one Start it button (one admin prompt: bundle "
-           "root's, quarantine off, both jobs reinstalled and checked), and the outside sheet gives the Machine ID only while the "
+           "root's, quarantine off, both jobs reinstalled and checked), and its card says Ready only while the "
            "Hosted servers have this computer (1.8.1)", not why, "; ".join(why))
 
 
@@ -3138,6 +3141,8 @@ def headless_wrapper_check(c):
            core.find("hbb_common::init_log(false, &log_name);") < hook < core.find('} else if args[0] == "--server" {')
            and 'exec \'{quoted}\' --headless \\"$@\\"' in c.read("src/headless/wrapper.rs"),
            f"hook at {hook}")
+    c.fact("a copy outside Applications never takes the boring-remote command from an app that's there (1.9.2)",
+           "if !installed(home, exe) && now.as_deref().and_then(runs)" in c.read("src/headless/wrapper.rs"))
 
 
 def headless_windows_wrapper_check(c):

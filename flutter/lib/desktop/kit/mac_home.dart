@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import 'kit.dart';
 import 'lan_macs.dart';
@@ -79,9 +78,6 @@ class MacHome extends StatefulWidget {
   /// Starts a LAN Discovery cycle; called on open and every [discoverEvery].
   final VoidCallback? discover;
 
-  /// This computer's Tailscale address for the outside-the-building sheet (ADR 0004), null when
-  /// Tailscale isn't up here. The page passes tailscale.dart's [thisTailscaleAddress].
-  final Future<String?> Function() tailscaleAddress;
   final void Function(String target) onConnect;
 
   /// boring-remote (v1.7 t29): opens File Transfer alone for a machine. Null hides the buttons.
@@ -90,27 +86,17 @@ class MacHome extends StatefulWidget {
   /// Page-level notices (the update banner), shown above the Address box.
   final List<Widget> notices;
 
-  /// 1.8 (ADR 0005, ticket 07): this computer's Machine ID, what another computer types to reach it
-  /// through the Hosted servers from anywhere; null or empty hides it. [reachable] (1.8.1): its
-  /// background service runs and the Hosted servers have it right now. Until then the ID isn't
-  /// shown, so nobody reads one out that can't work.
-  final Future<String> Function()? machineId;
-  final Future<bool> Function()? reachable;
-
   /// 1.9.2: this computer's own Machine ID and password (this_computer.dart), first on Home.
   final Widget? thisComputer;
 
   const MacHome({
     super.key,
     required this.macs,
-    required this.tailscaleAddress,
     required this.onConnect,
     this.onTransferFiles,
     this.notices = const [],
     this.lan = const [],
     this.discover,
-    this.machineId,
-    this.reachable,
     this.thisComputer,
   });
 
@@ -207,20 +193,6 @@ class _MacHomeState extends State<MacHome> {
             onChanged: (_) => setState(() {}),
             onSubmitted: _submit,
           ),
-          const SizedBox(height: Kit.s2),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              icon: const Icon(Icons.public, size: 18),
-              label: const Text('Connect from outside the building'),
-              onPressed: () => showModalBottomSheet<void>(
-                context: context,
-                isScrollControlled: true,
-                builder: (_) => OutsideBuildingSheet(
-                    tailscaleAddress: widget.tailscaleAddress, machineId: widget.machineId, reachable: widget.reachable),
-              ),
-            ),
-          ),
           const SizedBox(height: Kit.s5),
           Text('Computers', style: Theme.of(context).textTheme.bodySmall),
           const SizedBox(height: Kit.s2),
@@ -268,8 +240,6 @@ class _MacHomeState extends State<MacHome> {
   }
 }
 
-/// For a computer that isn't on this network: the way in is Tailscale (ADR 0004), so the thing to
-/// type over there is this computer's Tailscale address. No Tailscale here: how to get it.
 /// Server option: "Y" while the Boring Remote servers say another device holds this computer's
 /// Machine ID (src/connect_plan.rs ID_CONFLICT_OPTION, review-v18 S4). The ID never changes.
 const kBoringIdConflict = 'boring-machine-id-conflict';
@@ -291,11 +261,6 @@ class MachineIdConflictNotice extends StatelessWidget {
         ]),
       );
 }
-
-/// 1.8.1: the Machine ID sheet while the Hosted servers don't have this computer right now.
-String machineIdOfflineWords(String one) =>
-    "Other computers can't reach this $one by its Machine ID right now. Check that it's online and that "
-    "Boring Remote's background service is running.";
 
 /// 1.8.1: what Home says while the background service that serves sessions isn't running.
 /// 1.8.3: Windows shows it too, with its own last two lines.
@@ -391,139 +356,6 @@ class _ServiceDownNoticeState extends State<ServiceDownNotice> {
           ]),
         ),
       ]),
-    );
-  }
-}
-
-class OutsideBuildingSheet extends StatefulWidget {
-  final Future<String?> Function() tailscaleAddress;
-
-  /// 1.8: this computer's Machine ID (the Hosted servers' way in); null or empty hides it. 1.8.1:
-  /// shown only once [reachable] says the Hosted servers have it now.
-  final Future<String> Function()? machineId;
-  final Future<bool> Function()? reachable;
-  const OutsideBuildingSheet({super.key, required this.tailscaleAddress, this.machineId, this.reachable});
-
-  @override
-  State<OutsideBuildingSheet> createState() => _OutsideBuildingSheetState();
-}
-
-class _OutsideBuildingSheetState extends State<OutsideBuildingSheet> {
-  late Future<String?> _address = widget.tailscaleAddress();
-  bool _copied = false, _idCopied = false;
-  String _id = '';
-  bool? _reachable;
-
-  @override
-  void initState() {
-    super.initState();
-    widget.machineId?.call().then((id) {
-      if (mounted) setState(() => _id = id);
-    });
-    (widget.reachable?.call() ?? Future.value(false)).then((up) {
-      if (mounted) setState(() => _reachable = up);
-    }).catchError((_) {
-      if (mounted) setState(() => _reachable = false);
-    });
-  }
-
-  /// 1.8: the Machine ID first; Tailscale is the backup path below it. 1.8.1: only while the
-  /// Hosted servers have this computer; otherwise it says why the ID won't work yet.
-  List<Widget> _machineId(TextTheme t, String one) {
-    final id = _id;
-    if (id.isEmpty || widget.machineId == null) return const [];
-    if (_reachable == null) return [Text('Checking…', style: t.bodySmall), const SizedBox(height: Kit.s5)];
-    if (_reachable == false) {
-      return [
-        Text(machineIdOfflineWords(one)),
-        const SizedBox(height: Kit.s5),
-        Text('Or use Tailscale', style: t.titleMedium),
-        const SizedBox(height: Kit.s3),
-      ];
-    }
-    return [
-      Text('From anywhere, type this $one\'s Machine ID on the other computer:'),
-      const SizedBox(height: Kit.s3),
-      Row(children: [
-        Flexible(child: SelectableText(machineIdGroups(id), style: t.headlineSmall)),
-        const SizedBox(width: Kit.s4),
-        OutlinedButton(
-          onPressed: () async {
-            await Clipboard.setData(ClipboardData(text: id));
-            if (mounted) setState(() => _idCopied = true);
-          },
-          child: Text(_idCopied ? 'Copied' : 'Copy'),
-        ),
-      ]),
-      const SizedBox(height: Kit.s3),
-      Text('The other computer also needs this $one\'s password. With no password set, someone here clicks Allow.',
-          style: t.bodySmall),
-      const SizedBox(height: Kit.s5),
-      Text('Or use Tailscale', style: t.titleMedium),
-      const SizedBox(height: Kit.s3),
-    ];
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
-    final one = KitWords.one; // this machine; the other end is a computer (t26)
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(Kit.s6),
-      child: FutureBuilder<String?>(
-        future: _address,
-        builder: (context, snap) {
-          final address = snap.data;
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Connect from outside the building', style: t.titleLarge),
-              const SizedBox(height: Kit.s4),
-              ..._machineId(t, one),
-              if (snap.connectionState != ConnectionState.done)
-                Text('Checking…', style: t.bodySmall)
-              else if (address != null) ...[
-                Text('From another network, type this on the other computer:'),
-                const SizedBox(height: Kit.s3),
-                Row(children: [
-                  Flexible(child: SelectableText(address, style: t.headlineSmall)),
-                  const SizedBox(width: Kit.s4),
-                  OutlinedButton(
-                    onPressed: () async {
-                      await Clipboard.setData(ClipboardData(text: address));
-                      if (mounted) setState(() => _copied = true);
-                    },
-                    child: Text(_copied ? 'Copied' : 'Copy'),
-                  ),
-                ]),
-                const SizedBox(height: Kit.s3),
-                Text('It works while Tailscale is open on both computers. '
-                    'Tailscale is a free app that links your computers over the internet.',
-                    style: t.bodySmall),
-              ] else ...[
-                Text('To reach this $one from another network, both computers need Tailscale. '
-                    'Tailscale is a free app that links your computers over the internet.'),
-                const SizedBox(height: Kit.s3),
-                Text('1. Get Tailscale from tailscale.com. Install it on this $one and on the other one.'),
-                const SizedBox(height: Kit.s2),
-                Text('2. Open Tailscale on both and sign in with the same account.'),
-                const SizedBox(height: Kit.s2),
-                Text("3. Click Check again. You'll see what to type on the other computer."),
-                const SizedBox(height: Kit.s3),
-                OutlinedButton(
-                  onPressed: () => setState(() {
-                    _address = widget.tailscaleAddress();
-                  }),
-                  child: const Text('Check again'),
-                ),
-              ],
-              const SizedBox(height: Kit.s5),
-              Text('On the same network? Just pick this $one by name.', style: t.bodySmall),
-            ],
-          );
-        },
-      ),
     );
   }
 }

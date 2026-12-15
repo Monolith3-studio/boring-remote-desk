@@ -326,7 +326,7 @@ class RebrandSeam(unittest.TestCase):
 
     def test_this_machine_losing_its_word_fails_check(self):
         self.rebrand()
-        self.edit("flutter/lib/desktop/kit/mac_home.dart", "To reach this $one", "To reach this computer")
+        self.edit("flutter/lib/desktop/kit/tailscale.dart", "To reach this $one", "To reach this computer")
         self.assert_check_fails(self.TARGET_WORDS)
 
     # --- v1.7 t29: Transfer files from Home, with no screen capture on the Target -
@@ -1073,7 +1073,7 @@ class RebrandSeam(unittest.TestCase):
     THROTTLED = ("wrong passwords are still throttled before and after every password check, and 5 wrong in 15 "
                  "minutes stop password logins to this Target for 30 (1.8.1 decision 3)")
     IPC_GUARDED = "a remote session can't change the password, PIN or security options"
-    GENERATOR = "generated password: OS RNG, 16+ characters, no look-alike characters, wired to Set Password"
+    GENERATOR = "generated password: OS RNG, words and a number worth 60+ bits, wired to Set Password"
     SYNC_GUARDED = "a remote session can't replace the whole config (Data::SyncConfig refused)"
     TYPED = ("a typed password counts like a generated one once it has 8+ characters, a letter and a digit, isn't "
              "trivially weak and doesn't hold the Machine ID; the service checks it on every path; Generate stays "
@@ -1174,12 +1174,13 @@ class RebrandSeam(unittest.TestCase):
 
     def test_short_generated_password_fails_check(self):
         self.rebrand()
-        self.edit("src/password_lock.rs", "pub const LEN: usize = 20;", "pub const LEN: usize = 12;")
+        self.edit("src/password_lock.rs", "pub const WORDS: usize = 5;", "pub const WORDS: usize = 4;")
         self.assert_check_fails(self.GENERATOR)
 
-    def test_ambiguous_alphabet_fails_check(self):
+    def test_short_word_list_fails_check(self):
         self.rebrand()
-        self.edit("src/password_lock.rs", 'b"ABCDEFGHJK', 'b"0OABCDEFGHJK')
+        p = self.root / "src/password_words.txt"
+        p.write_text("\n".join(p.read_text().splitlines()[:900]) + "\n")
         self.assert_check_fails(self.GENERATOR)
 
     def test_non_os_rng_fails_check(self):
@@ -1188,9 +1189,9 @@ class RebrandSeam(unittest.TestCase):
                   "generate_with(&mut hbb_common::rand::thread_rng())")
         self.assert_check_fails(self.GENERATOR)
 
-    def test_generator_drawing_from_part_of_the_alphabet_fails_check(self):
+    def test_generator_drawing_from_part_of_the_list_fails_check(self):
         self.rebrand()
-        self.edit("src/password_lock.rs", "rng.gen_range(0..ALPHABET.len())", "rng.gen_range(0..10)")
+        self.edit("src/password_lock.rs", "rng.gen_range(0..list.len())", "rng.gen_range(0..10)")
         self.assert_check_fails(self.GENERATOR)
 
     def test_refuse_login_on_a_constant_fails_check(self):
@@ -2267,7 +2268,7 @@ class RebrandSeam(unittest.TestCase):
     REFUSED = ("a refused Machine-ID session says why, stays on screen (no auto-retry), and its close reason names it "
                "(1.8.1)")
     SERVICE = ("Home says when the background service is down, with one Start it button (one admin prompt: bundle "
-               "root's, quarantine off, both jobs reinstalled and checked), and the outside sheet gives the Machine ID only while the "
+               "root's, quarantine off, both jobs reinstalled and checked), and its card says Ready only while the "
                "Hosted servers have this computer (1.8.1)")
 
     def test_v181_facts_pass_after_rebrand(self):
@@ -2294,7 +2295,7 @@ class RebrandSeam(unittest.TestCase):
 
     def test_machine_id_shown_while_unreachable_fails_check(self):
         self.rebrand()
-        self.edit("flutter/lib/desktop/kit/mac_home.dart", "    if (_reachable == false) {\n", "    if (false) {\n")
+        self.edit("flutter/lib/desktop/kit/this_computer.dart", "(_reachable! ? 'ready' : 'offline')", "'ready'")
         self.assert_check_fails(self.SERVICE)
 
     def test_service_notice_behind_the_switches_fails_check(self):
@@ -2468,9 +2469,9 @@ class RebrandSeam(unittest.TestCase):
         self.assertIn("rebrand: 0 changed, 0 moved", self.rebrand().stdout)
 
     # --- v1.7 review: Home, Settings, copy -------------------------------------------
-    HOME_OUTSIDE = "Home's outside-the-building sheet gives this computer's Machine ID, then its Tailscale address (ADR 0005)"
+    HOME_OUTSIDE = "Home's card gives this computer's Machine ID; Settings gives its Tailscale address (ADR 0005, 1.9.2)"
 
-    def test_machine_id_from_a_ui_copy_in_the_outside_sheet_fails_check(self):
+    def test_machine_id_from_a_ui_copy_on_homes_card_fails_check(self):
         self.rebrand()
         self.edit(rebrand.HOME, "machineId: () => bind.mainGetMyId(),",
                   "machineId: () async => gFFI.serverModel.serverId.text,")

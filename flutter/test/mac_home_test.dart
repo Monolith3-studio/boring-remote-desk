@@ -1,12 +1,9 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_hbb/desktop/kit/kit.dart';
 import 'package:flutter_hbb/desktop/kit/lan_macs.dart';
 import 'package:flutter_hbb/desktop/kit/mac_home.dart';
-import 'package:flutter_hbb/desktop/kit/tailscale.dart';
 
 const macs = [
   MacEntry(name: 'Edit Bay 2', target: '123456789'),
@@ -18,10 +15,9 @@ const lan = [LanMac(name: 'edit-bay-2', ip: '192.168.1.20'), LanMac(name: 'stage
 Widget host(MacHome home) => MaterialApp(theme: Kit.theme(), home: Scaffold(body: home));
 Widget hostAny(Widget w) => MaterialApp(theme: Kit.theme(), home: Scaffold(body: w));
 
-MacHome home({List<MacEntry> list = macs, void Function(String)? onConnect, Future<String?> Function()? tailscale}) =>
+MacHome home({List<MacEntry> list = macs, void Function(String)? onConnect}) =>
     MacHome(
         macs: list,
-        tailscaleAddress: tailscale ?? () async => '100.101.102.103',
         onConnect: onConnect ?? (_) {});
 
 void main() {
@@ -32,46 +28,6 @@ void main() {
     expect(find.text('Edit Bay 2'), findsOneWidget);
     expect(find.text('Stage Left'), findsOneWidget);
     expect(find.textContaining('123456789'), findsNothing);
-  });
-
-  testWidgets('outside the building: what to type on the other Mac is this Mac\'s Tailscale address',
-      (tester) async {
-    await tester.pumpWidget(host(home()));
-    await tester.tap(find.text('Connect from outside the building'));
-    await tester.pumpAndSettle();
-    expect(find.text('From another network, type this on the other computer:'), findsOneWidget);
-    expect(find.text('100.101.102.103'), findsOneWidget);
-    expect(find.textContaining('Tailscale is a free app that links your computers over the internet'),
-        findsOneWidget);
-    expect(find.textContaining('123456789'), findsNothing);
-  });
-
-  testWidgets('outside the building with no Tailscale here: says what to do, then Check again finds it',
-      (tester) async {
-    String? address;
-    await tester.pumpWidget(host(home(tailscale: () async => address)));
-    await tester.tap(find.text('Connect from outside the building'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('both computers need Tailscale'), findsOneWidget);
-    expect(find.textContaining('sign in with the same account'), findsOneWidget);
-    expect(find.text('From another network, type this on the other computer:'), findsNothing);
-    address = '100.70.1.2';
-    await tester.ensureVisible(find.text('Check again'));
-    await tester.tap(find.text('Check again'));
-    await tester.pumpAndSettle();
-    expect(find.text('100.70.1.2'), findsOneWidget);
-  });
-
-  test("this computer's Tailscale address: 100.64.0.0/10 first, else fd7a:115c:a1e0::/48, else none", () {
-    InternetAddress a(String s) => InternetAddress(s);
-    expect(tailscaleAddressIn([a('192.168.1.20'), a('fd7a:115c:a1e0::5'), a('100.101.102.103')]),
-        '100.101.102.103');
-    expect(tailscaleAddressIn([a('192.168.1.20'), a('fd7a:115c:a1e0:ab12::5')]), 'fd7a:115c:a1e0:ab12::5');
-    expect(tailscaleAddressIn([a('100.64.0.1')]), '100.64.0.1');
-    expect(tailscaleAddressIn([a('100.127.255.254')]), '100.127.255.254');
-    for (final no in ['100.63.255.255', '100.128.0.1', '10.0.0.1', 'fd7a:115c:a1e1::1', 'fe80::1']) {
-      expect(tailscaleAddressIn([a(no)]), isNull, reason: no);
-    }
   });
 
   testWidgets('clicking a Mac connects to it', (tester) async {
@@ -114,7 +70,7 @@ void main() {
   });
 
   testWidgets('the empty note goes once a Mac on this network answers, or while searching', (tester) async {
-    await tester.pumpWidget(host(MacHome(macs: const [], lan: lan, tailscaleAddress: () async => null, onConnect: (_) {})));
+    await tester.pumpWidget(host(MacHome(macs: const [], lan: lan, onConnect: (_) {})));
     expect(find.text('No other computers found on this network yet.'), findsNothing);
     await tester.pumpWidget(host(home(list: const [])));
     await tester.enterText(find.byKey(MacHome.addressKey), 'edit');
@@ -131,19 +87,8 @@ void main() {
     expect(hint, "Type a computer's name or Machine ID");
     expect(tester.widgetList<Text>(find.byType(Text))
         .where((t) => (t.data ?? '').replaceAll('Machine ID', '').contains('Mac')), isEmpty); // 1.8 glossary term
-    await tester.tap(find.text('Connect from outside the building'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('pick this Mac by name'), findsOneWidget);
-    expect(find.text('From another network, type this on the other computer:'), findsOneWidget);
-  });
-
-  testWidgets('Mac build, no Tailscale: reach this Mac, both computers need it', (tester) async {
-    await tester.pumpWidget(host(home(tailscale: () async => null)));
-    await tester.tap(find.text('Connect from outside the building'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('To reach this Mac from another network, both computers need Tailscale.'),
-        findsOneWidget);
-    expect(find.textContaining('what to type on the other computer'), findsOneWidget);
+    expect(find.textContaining('outside the building'), findsNothing); // 1.9.2: in Settings > Advanced
+    expect(find.textContaining('Tailscale'), findsNothing);
   });
 
   // v1.7 t26: one machine reached by name, Wi-Fi, wired and Tailscale is one row.
@@ -215,7 +160,6 @@ void main() {
           MacEntry(name: 'm1-d2', target: '100.70.1.2', identity: 'pk1'),
           MacEntry(name: 'm1-d2', target: '192.168.1.20', identity: 'pk1'),
         ]),
-        tailscaleAddress: () async => null,
         onConnect: got.add)));
     expect(find.text('m1-d2'), findsOneWidget);
     await tester.tap(find.text('m1-d2'));
@@ -235,19 +179,19 @@ void main() {
 
   testWidgets('Macs used before sit under their own heading', (tester) async {
     await tester.pumpWidget(host(MacHome(
-        macs: macs, lan: lan, tailscaleAddress: () async => null, onConnect: (_) {})));
+        macs: macs, lan: lan, onConnect: (_) {})));
     expect(find.text('On this network'), findsOneWidget);
     expect(find.text('Used before'), findsOneWidget);
   });
 
   testWidgets('notices from the page show above the Address box', (tester) async {
     await tester.pumpWidget(host(MacHome(
-        macs: macs, tailscaleAddress: () async => null, onConnect: (_) {}, notices: const [Text('Update ready')])));
+        macs: macs, onConnect: (_) {}, notices: const [Text('Update ready')])));
     expect(find.text('Update ready'), findsOneWidget);
   });
 
   MacHome lanHome({void Function(String)? onConnect, VoidCallback? discover}) => MacHome(
-      macs: const [], lan: lan, tailscaleAddress: () async => null, onConnect: onConnect ?? (_) {}, discover: discover);
+      macs: const [], lan: lan, onConnect: onConnect ?? (_) {}, discover: discover);
 
   testWidgets('Macs on this network show by name and IP; clicking one connects to its IP', (tester) async {
     final got = <String>[];
@@ -288,7 +232,6 @@ void main() {
     await tester.pumpWidget(host(MacHome(
         macs: const [MacEntry(name: 'stage-left', target: '987654321')],
         lan: lan,
-        tailscaleAddress: () async => null,
         onConnect: got.add)));
     await tester.enterText(find.byKey(MacHome.addressKey), 'Edit-Bay-2');
     await tester.testTextInput.receiveAction(TextInputAction.done);
@@ -316,7 +259,6 @@ void main() {
     MacHome both() => MacHome(
         macs: const [MacEntry(name: 'Edit Bay 2', target: '123456789')],
         lan: const [LanMac(name: 'stage-left', ip: '10.0.4.7')],
-        tailscaleAddress: () async => null,
         onConnect: control.add,
         onTransferFiles: transfer.add);
     Finder onRow(String name) => find.descendant(
@@ -342,8 +284,6 @@ void main() {
     testWidgets('the row button is reachable by keyboard: Tab to it, Return opens transfer', (tester) async {
       await tester.pumpWidget(host(both()));
       await tester.pump();
-      await tester.sendKeyEvent(LogicalKeyboardKey.tab); // 1.9.2: outside the building, under the box
-      await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.tab); // first row
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.tab); // its button
@@ -364,8 +304,6 @@ void main() {
       }
 
       expect(side().color, Kit.muted);
-      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-      await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
@@ -419,7 +357,6 @@ void main() {
       addTearDown(tester.view.reset);
       await tester.pumpWidget(host(MacHome(
           macs: const [MacEntry(name: 'The long-named edit bay computer upstairs by the loading dock', target: 'a')],
-          tailscaleAddress: () async => null,
           onConnect: control.add,
           onTransferFiles: transfer.add)));
       expect(tester.takeException(), isNull);
@@ -436,40 +373,10 @@ void main() {
   // 1.8 (ADR 0005): the Machine ID is what another computer types to reach this one from anywhere.
   testWidgets('a typed Machine ID is dialled as one, spaces or not', (tester) async {
     final got = <String>[];
-    await tester.pumpWidget(host(MacHome(macs: const [], tailscaleAddress: () async => null, onConnect: got.add)));
+    await tester.pumpWidget(host(MacHome(macs: const [], onConnect: got.add)));
     await tester.enterText(find.byKey(MacHome.addressKey), '123 456 789');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     expect(got, ['123456789']);
-  });
-
-  testWidgets('outside the building: this computer\'s Machine ID first, Tailscale as the backup', (tester) async {
-    await tester.pumpWidget(host(MacHome(
-        macs: const [],
-        tailscaleAddress: () async => null,
-        onConnect: (_) {},
-        machineId: () async => '123456789',
-        reachable: () async => true)));
-    await tester.tap(find.text('Connect from outside the building'));
-    await tester.pumpAndSettle();
-    expect(find.text('123 456 789'), findsOneWidget);
-    expect(find.textContaining('With no password set, someone here clicks Allow'), findsOneWidget);
-    expect(find.text('Or use Tailscale'), findsOneWidget);
-    expect(machineIdGroups('1234567890'), '1 234 567 890');
-  });
-
-  // 1.8.1: never a Machine ID that can't work right now (a service that's down, or not on the servers).
-  testWidgets('outside the building: no Machine ID while this computer can\'t be reached', (tester) async {
-    await tester.pumpWidget(host(MacHome(
-        macs: const [],
-        tailscaleAddress: () async => null,
-        onConnect: (_) {},
-        machineId: () async => '123456789',
-        reachable: () async => false)));
-    await tester.tap(find.text('Connect from outside the building'));
-    await tester.pumpAndSettle();
-    expect(find.text('123 456 789'), findsNothing);
-    expect(find.text(machineIdOfflineWords(KitWords.one)), findsOneWidget);
-    expect(find.text('Or use Tailscale'), findsOneWidget);
   });
 
   testWidgets('the background service down: one Start it button, and it goes once it runs', (tester) async {
@@ -514,7 +421,7 @@ void main() {
 
   testWidgets('a Machine ID conflict on the servers is said in plain words', (tester) async {
     await tester.pumpWidget(host(MacHome(
-        macs: const [], tailscaleAddress: () async => null, onConnect: (_) {}, notices: const [MachineIdConflictNotice()])));
+        macs: const [], onConnect: (_) {}, notices: const [MachineIdConflictNotice()])));
     expect(find.text(machineIdConflictWords), findsOneWidget);
   });
 }

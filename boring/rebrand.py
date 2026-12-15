@@ -1468,10 +1468,10 @@ PATCHES += [
 # --- Mac Home (v1.7 ticket 01) ----------------------------------------------------
 # The kit (desktop/kit/kit.dart) and Mac Home (desktop/kit/mac_home.dart) are ours and
 # bridge-free; these wire them to bind. Mac only: other platforms keep the old home for now.
-# No numeric ID on Home: "Connect from outside the building" gives this computer's Tailscale
-# address (ADR 0004; desktop/kit/tailscale.dart reads it from the network interfaces).
+# 1.9.2: Home's card has this computer's Machine ID; its Tailscale address, the backup way in (ADR 0004),
+# is in Settings > Advanced (desktop/kit/tailscale.dart reads it from the network interfaces).
 MAC_HOME_METHOD = (
-    "  // boring-remote: v1.7 Mac Home. Recents by name; outside the building is Tailscale (ADR 0004), never the ID.\n"
+    "  // boring-remote: v1.7 Mac Home. Recents by name, never by ID.\n"
     "  Widget buildBoringHome(BuildContext context) {\n"
     "    final recents = gFFI.recentPeersModel;\n"
     "    String name(Peer p) => p.alias.isNotEmpty\n"
@@ -1491,10 +1491,6 @@ MAC_HOME_METHOD = (
     "          listenable: Listenable.merge([recents, lanMacs]),\n"
     "          builder: (context, _) => MacHome(\n"
     "            macs: usedBefore(),\n"
-    "            tailscaleAddress: thisTailscaleAddress,\n"
-    "            // 1.8 (ADR 0005): this computer's Machine ID; 1.8.1: shown once the Hosted servers have it now.\n"
-    "            machineId: () => bind.mainGetMyId(),\n"
-    "            reachable: boringReachable,\n"
     "            // 1.9.2: its Machine ID in big type and its password behind an eye.\n"
     "            thisComputer: boringThisComputer(onSetPassword: DesktopTabPage.onAddSetting),\n"
     "            lan: lanMacs.macs,\n"
@@ -1521,7 +1517,6 @@ PATCHES += [
      "import 'package:flutter_hbb/desktop/kit/kit.dart';\n"
      "import 'package:flutter_hbb/desktop/kit/lan_macs_model.dart';\n"
      "import 'package:flutter_hbb/desktop/kit/mac_home.dart';\n"
-     "import 'package:flutter_hbb/desktop/kit/tailscale.dart';\n"
      "import 'package:flutter_hbb/desktop/kit/this_computer.dart';\n"
      "import 'package:flutter_hbb/desktop/kit/trust.dart';\n"
      "import 'package:flutter_hbb/models/peer_model.dart';\n",
@@ -1655,6 +1650,10 @@ PATCHES += [
      "                  color: selectedItems.items.contains(entry)\n"
      "                      ? Kit.line\n",
      "File Transfer: selected row in kit grey"),
+    # 1.9.2: the selected row is light grey, so its words stay dark.
+    (FILE_MGR, "                                                        ? Colors.white\n",
+     "                                                        ? Kit.paper\n", "File Transfer: selected name reads"),
+    (FILE_MGR, "? Colors.white70\n", "? Kit.paper\n", "File Transfer: selected date and size read"),
 ]
 
 # --- File Transfer page test + UI error log (v1.7 t28) ------------------------------
@@ -1948,6 +1947,8 @@ SIMPLE_SETTINGS_METHOD = (
     "              label: 'Sessions open in windows or tabs',\n"
     "              onTap: () => _boringOpenAdvanced(SettingsTabKey.general), // v1.7 t11 owns this choice\n"
     "            ),\n"
+    "            // 1.9.2: the backup way in, off Home: this computer's Tailscale address and how to get one.\n"
+    "            SettingsLink(label: TailscaleSheet.title, onTap: () => showTailscaleSheet(this.context)),\n"
     "            SettingsLink(\n"
     "              label: 'All settings',\n"
     "              onTap: () => _boringOpenAdvanced(DesktopSettingPage.tabKeys.first),\n"
@@ -1963,7 +1964,8 @@ PATCHES += [
      "import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';\n"
      "import 'package:flutter_hbb/desktop/kit/kit.dart';\n"
      "import 'package:flutter_hbb/desktop/kit/password.dart';\n"
-     "import 'package:flutter_hbb/desktop/kit/simple_settings.dart';\n",
+     "import 'package:flutter_hbb/desktop/kit/simple_settings.dart';\n"
+     "import 'package:flutter_hbb/desktop/kit/tailscale.dart';\n",
      "simple Settings imports"),
     (SETTINGS, "    super.build(context);\n    return Scaffold(\n"
      "      backgroundColor: Theme.of(context).colorScheme.background,\n      body: _buildBlock(\n",
@@ -2017,7 +2019,7 @@ PATCHES += [
     (TERMINAL, "    super.build(context);\n    return Scaffold(\n"
      "      backgroundColor: Theme.of(context).scaffoldBackgroundColor,\n      body: LayoutBuilder(",
      "    super.build(context);\n    return Theme(\n      data: kitThemeKeeping(context),\n      child: Scaffold(\n"
-     "      backgroundColor: Kit.ink,\n      body: LayoutBuilder(",
+     "      backgroundColor: kitDarkPage,\n      body: LayoutBuilder(",
      "terminal: kit theme"),
     (TERMINAL, "        },\n      ),\n    );\n  }\n\n  @override\n  bool get wantKeepAlive => true;",
      "        },\n      ),\n    ));\n  }\n\n  @override\n  bool get wantKeepAlive => true;",
@@ -2038,7 +2040,7 @@ PATCHES += [
      "camera: kit theme"),
     (CAMERA, "          return bodyWidget();\n        }\n      }),\n    );\n  }\n",
      "          return bodyWidget();\n        }\n      }),\n    ));\n  }\n", "camera: close kit theme"),
-    (CAMERA, "color: kColorCanvas,", "color: Kit.ink,", "camera: kit canvas"),
+    (CAMERA, "color: kColorCanvas,", "color: kitDarkPage,", "camera: dark canvas, like a remote screen's"),
     (CAMERA, "thumbColor: Colors.grey,", "thumbColor: Kit.muted,", "camera: kit scrollbars"),
 ]
 
@@ -2454,9 +2456,9 @@ PATCHES += [
     (HOME, "class _DesktopHomePageState extends State<DesktopHomePage>\n",
      T06_SETUP_PAGE + "class _DesktopHomePageState extends State<DesktopHomePage>\n",
      "Setup wiring"),
-    (HOME, "  // boring-remote: v1.7 Mac Home. Recents by name; outside the building is Tailscale (ADR 0004), never the ID.\n",
+    (HOME, "  // boring-remote: v1.7 Mac Home. Recents by name, never by ID.\n",
      "  bool _boringSetup = false; // v1.7 t06: first launch shows Setup until it is finished\n\n"
-     "  // boring-remote: v1.7 Mac Home. Recents by name; outside the building is Tailscale (ADR 0004), never the ID.\n",
+     "  // boring-remote: v1.7 Mac Home. Recents by name, never by ID.\n",
      "Setup state"),
     (HOME, "    if (isMacOS) bind.mainLoadRecentPeers(); // Mac Home lists recents\n",
      "    if (isMacOS) bind.mainLoadRecentPeers(); // Mac Home lists recents\n"
@@ -2571,7 +2573,7 @@ LOOK_COMMON = (
     "      border3: Kit.line,\n"
     "      highlight: Kit.glass,\n"
     "      drag_indicator: Kit.muted,\n"
-    "      shadow: Kit.ink,\n"
+    "      shadow: Color(0x40000000),\n"
     "      errorBannerBg: Kit.glass,\n"
     "      me: Kit.ok,\n"
     "      toastBg: Kit.glass,\n"
@@ -2725,7 +2727,7 @@ PATCHES[:] = [(rel, old, new.replace(*LOOK_ALLOW) if rel == CM_PAGE and isinstan
 if not any(rel == CM_PAGE and LOOK_ALLOW[1] in new for rel, _, new, _ in PATCHES):
     raise SystemExit("rebrand: t04's approval prompt moved; the v1.7 review fold for Allow found nothing")
 PATCHES += [
-    # the kit for upstream surfaces, and Mac and Windows always dark
+    # the kit for upstream surfaces, and Mac and Windows always light (1.9.2)
     (DART_COMMON, "import 'package:flutter_hbb/desktop/widgets/refresh_wrapper.dart';\n",
      "import 'package:flutter_hbb/desktop/widgets/refresh_wrapper.dart';\n"
      "import 'package:flutter_hbb/desktop/kit/kit.dart';\n"
@@ -2734,11 +2736,11 @@ PATCHES += [
      "boringKit: an upstream surface in the kit"),
     (DART_COMMON, "  static ThemeMode getThemeModePreference() {\n    return themeModeFromString(",
      "  static ThemeMode getThemeModePreference() {\n"
-     f"    if {LOOK_GATE} return ThemeMode.dark; // boring-remote: the kit is dark (v1.7 review)\n"
-     "    return themeModeFromString(", "Mac and Windows always run the dark kit"),
+     f"    if {LOOK_GATE} return ThemeMode.light; // boring-remote: the kit is light (1.9.2)\n"
+     "    return themeModeFromString(", "Mac and Windows always run the light kit"),
     (SETTINGS, "  Widget theme() {\n    final current = MyTheme.getThemeModePreference().toShortString();\n",
      "  Widget theme() {\n"
-     f"    if {LOOK_GATE} return const Offstage(); // boring-remote: the kit is always dark\n"
+     f"    if {LOOK_GATE} return const Offstage(); // boring-remote: the kit has one look\n"
      "    final current = MyTheme.getThemeModePreference().toShortString();\n", "no Theme card on Mac and Windows"),
     # dialogs: every overlay dialog in the kit, connection messages in plain words
     (DART_COMMON, "                  onPointerUp: (_) => innerClicked = true,\n"
@@ -2787,6 +2789,21 @@ PATCHES += [
      "  static Color hoverInactiveColor = Kit.glass;\n\n"
      "  static const Color redColor = Kit.coral;\n"
      "  static const Color hoverRedColor = Kit.coral;\n", "toolbar palette in kit tokens"),
+    # 1.9.2, the light kit: upstream's white icons and labels would be white on white.
+    (T07_TOOLBAR, "ColorFilter.mode(Colors.white, BlendMode.srcIn)", "ColorFilter.mode(Kit.paper, BlendMode.srcIn)",
+     "toolbar icons dark on the light kit"),
+    (T07_TOOLBAR, "                style: const TextStyle(\n                  color: Colors.black,\n",
+     "                style: const TextStyle(\n                  color: Kit.ink,\n", "toolbar display number on its icon"),
+    (T07_TOOLBAR, "ColorFilter.mode(_ToolbarTheme.blueColor, BlendMode.srcIn)",
+     "ColorFilter.mode(Kit.paper, BlendMode.srcIn)", "collapsed toolbar display icon"),
+    (T07_TOOLBAR, "globalMonitorsWidget(width, Colors.white, Colors.black38)",
+     "globalMonitorsWidget(width, Kit.ink, Kit.paper)", "monitor map: the current one"),
+    (T07_TOOLBAR, "                width, Colors.white, _ToolbarTheme.blueColor);",
+     "                width, Kit.ink, Kit.paper);", "all monitors: the current one"),
+    (T07_TOOLBAR, "color: display.value == i ? activeBgColor : Colors.white,",
+     "color: display.value == i ? activeBgColor : Kit.muted,", "monitor map: the others"),
+    (DART_COMMON, "static const Color darkGray = Color.fromARGB(255, 148, 148, 148);",
+     "static const Color darkGray = Kit.muted;", "small grey text reads on the light kit"),
 ] + [
     p for page in LOOK_REMOTE_PAGES for p in (
         (page, "    remoteToolbar(BuildContext context) => RemoteToolbar(\n",
@@ -2873,6 +2890,11 @@ PATCHES += [
      "                              style: TextStyle(\n"
      f"                                color: {LOOK_GATE} ? Kit.muted : Colors.white,\n"
      f"                                fontSize: {LOOK_GATE} ? 12 : 8,\n", "chat time 12px floor"),
+    (LOOK_CHAT, "                      textColor: Colors.white,\n",
+     f"                      textColor: {LOOK_GATE} ? Kit.paper : Colors.white,\n", "chat text on the light kit"),
+    (LOOK_CHAT, "                                style: TextStyle(color: Colors.white)),\n",
+     f"                                style: TextStyle(color: {LOOK_GATE} ? Kit.paper : Colors.white)),\n",
+     "chat message text on the light kit"),
     # Windows install screen
     (LOOK_INSTALL, "import 'package:flutter_hbb/models/state_model.dart';\n",
      "import 'package:flutter_hbb/models/state_model.dart';\n"

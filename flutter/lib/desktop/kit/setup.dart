@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'access.dart';
 import 'kit.dart';
 import 'password.dart';
+import 'simple_settings.dart' show kDownloadUrl;
 
 /// Local option set to 'Y' once Setup finishes (or is skipped through to the end).
 const kSetupDoneOption = 'boring-setup-done';
@@ -59,8 +60,8 @@ List<String> windowsRuleAddArgs(String exe) {
 }
 
 /// Where the other computer gets Boring Remote, copied from Setup's last screen (ticket 21).
-/// TODO(ticket 15): the download page's real address; Settings still says theboringremote.com/download.
-const kSetupDownloadUrl = 'https://boringlabs.online/remote';
+/// The same page Settings gives (1.9.2: one link).
+const kSetupDownloadUrl = kDownloadUrl;
 
 /// First launch only: Setup shows until it has been finished once.
 bool setupNeeded(String doneOption) => doneOption != 'Y';
@@ -760,7 +761,7 @@ class _SwitchPicture extends StatelessWidget {
             child: Container(
               width: 18,
               height: 18,
-              decoration: const BoxDecoration(color: Kit.paper, shape: BoxShape.circle),
+              decoration: const BoxDecoration(color: Kit.ink, shape: BoxShape.circle),
             ),
           ),
         ]),

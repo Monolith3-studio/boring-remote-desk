@@ -5,7 +5,7 @@ import 'package:flutter_hbb/desktop/kit/kit.dart';
 import 'package:flutter_hbb/desktop/kit/mac_home.dart';
 import 'package:flutter_hbb/desktop/kit/this_computer.dart';
 
-const pass = 'Abc23defGhjk45mnPqrs';
+const pass = 'river-lamp-stone-maple-ocean-42';
 
 Widget host(Widget w) => MaterialApp(theme: Kit.theme(), home: Scaffold(body: w));
 
@@ -135,7 +135,7 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       await tester.pumpWidget(host(MacHome(
-          macs: const [], tailscaleAddress: () async => null, onConnect: (_) {}, thisComputer: card())));
+          macs: const [], onConnect: (_) {}, thisComputer: card())));
       await tester.pump();
       await tester.tap(find.byKey(ThisComputerCard.eyeKey));
       await tester.pump();

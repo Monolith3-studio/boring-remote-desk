@@ -6,6 +6,7 @@ import 'package:flutter_hbb/desktop/kit/access.dart';
 import 'package:flutter_hbb/desktop/kit/kit.dart';
 import 'package:flutter_hbb/desktop/kit/password.dart';
 import 'package:flutter_hbb/desktop/kit/setup.dart';
+import 'package:flutter_hbb/desktop/kit/simple_settings.dart' show kDownloadUrl;
 
 Widget host(Widget w) => MaterialApp(theme: Kit.theme(), home: Scaffold(body: w));
 
@@ -714,7 +715,8 @@ void main() {
     });
 
     test('the download link is the one place the other computer gets the app', () {
-      expect(kSetupDownloadUrl, 'https://boringlabs.online/remote');
+      expect(kSetupDownloadUrl, 'https://theboringremote.com/download');
+      expect(kSetupDownloadUrl, kDownloadUrl, reason: 'Setup and Settings give one link');
     });
   });
 }

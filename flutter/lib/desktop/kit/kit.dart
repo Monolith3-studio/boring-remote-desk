@@ -25,19 +25,20 @@ class KitWords {
 }
 
 /// The Boring Remote kit: every colour, type and spacing token the v1.7 UI uses.
-/// 1.9.2 (owner): a soft charcoal, not the icon's near-black, so the screens are easier to see.
+/// 1.9.2 (owner): light, like the system's own windows. `ink` is the page and `paper` the text on it,
+/// so a filled button (paper under ink) is dark with light words.
 /// Coral is for marks only (focus, cursor, selection): never text, never a fill under text.
 class Kit {
   Kit._();
 
-  static const Color ink = Color(0xFF2A2930); // page
-  static const Color panel = Color(0xFF37353E); // cards, sheet
-  static const Color glass = Color(0xFF434049); // fields, hover
-  static const Color line = Color(0xFF64606D); // borders
-  static const Color paper = Color(0xFFFAF9F6); // text
-  static const Color muted = Color(0xFFC9C6CF); // secondary text
+  static const Color ink = Color(0xFFFFFFFF); // page
+  static const Color panel = Color(0xFFF6F6F6); // cards, sheet
+  static const Color glass = Color(0xFFEFEFEF); // fields, hover
+  static const Color line = Color(0xFFC8C8C8); // borders
+  static const Color paper = Color(0xFF1A1A1A); // text
+  static const Color muted = Color(0xFF5C5C5C); // secondary text
   static const Color coral = Color(0xFFFF5949); // accent, non-text only
-  static const Color ok = Color(0xFF0DBC79); // done / allowed: Setup's green checks
+  static const Color ok = Color(0xFF187A43); // done / allowed: Setup's green checks
 
   // The app uses the platform UI font (SF Pro on Mac, Segoe UI on Windows), 2026-11-02.
 
@@ -63,7 +64,7 @@ class Kit {
   static ThemeData theme() {
     final base = ThemeData(
       useMaterial3: true,
-      brightness: Brightness.dark,
+      brightness: Brightness.light,
     );
     final text = _systemSpacing(base.textTheme).apply(bodyColor: paper, displayColor: paper);
     final border = OutlineInputBorder(
@@ -74,7 +75,7 @@ class Kit {
       scaffoldBackgroundColor: ink,
       canvasColor: ink,
       dividerColor: line,
-      colorScheme: const ColorScheme.dark(
+      colorScheme: const ColorScheme.light(
         primary: paper,
         onPrimary: ink,
         secondary: coral,
