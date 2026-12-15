@@ -2388,10 +2388,10 @@ T06_SETUP_PAGE = (
     "  );\n"
     "}\n\n"
     "// boring-remote: v1.7 t06 Setup (name, see + control, Unattended Password).\n"
-    "Widget boringSetupPage({required VoidCallback onDone, bool passwordOnly = false}) {\n"
+    "Widget boringSetupPage({required VoidCallback onDone}) {\n"
     f"  const nameKey = '{BORING_MAC_NAME_OPTION}';\n"
     "  final name = bind.mainGetOptionSync(key: nameKey);\n"
-    "  final screens = SetupFlow.screenCount(SetupPlatform.mac);\n"
+    "  // 1.9.2: one list; a step is checked off from what this computer says now.\n"
     "  return Theme(\n"
     "    data: Kit.theme(),\n"
     "    child: Material(\n"
@@ -2406,6 +2406,7 @@ T06_SETUP_PAGE = (
     "                .then((r) => r.exitCode == 0 ? '${r.stdout}'.trim() : '')\n"
     "                .catchError((_) => '')\n"
     "                .then((n) => n.isNotEmpty ? n : Platform.localHostname.replaceAll('.local', '')),\n"
+    "        nameSet: name.isNotEmpty,\n"
     "        onName: (n) => bind.mainSetOption(key: nameKey, value: n),\n"
     "        canSeeScreen: () => bind.mainIsCanScreenRecording(prompt: false),\n"
     "        canMonitorInput: () => bind.mainIsCanInputMonitoring(prompt: false), // v1.7 t21: the third switch\n"
@@ -2423,17 +2424,13 @@ T06_SETUP_PAGE = (
     "        // 1.8.1 decision 2: type your own or the service makes one.\n"
     "        generatePassword: () => bind.mainGeneratePermanentPassword(),\n"
     "        setPassword: (p) => bind.mainSetTypedPermanentPassword(password: p),\n"
-    "        passwordOnly: passwordOnly,\n"
-    "        startStep: setupStartStep(bind.mainGetLocalOption(key: kSetupStepOption), screens),\n"
-    "        // v1.7 t21: Ready is Settings' Access line, green when it is.\n"
-    "        thisComputer: passwordOnly ? null : boringThisComputer(showHelp: false),\n"
+    "        // v1.7 t21: the same checks as Settings' Access; 1.9.2: the background service is a step too.\n"
+    "        thisComputer: boringThisComputer(showHelp: false),\n"
     "        readyChecks: boringAccessChecks(),\n"
     "        onStep: (i) => bind.mainSetLocalOption(key: kSetupStepOption, value: '$i'),\n"
     "        onDone: () async {\n"
-    "          if (!passwordOnly) {\n"
-    "            await bind.mainSetLocalOption(key: kSetupStepOption, value: '');\n"
-    "            await bind.mainSetLocalOption(key: kSetupDoneOption, value: 'Y');\n"
-    "          }\n"
+    "          await bind.mainSetLocalOption(key: kSetupStepOption, value: '');\n"
+    "          await bind.mainSetLocalOption(key: kSetupDoneOption, value: 'Y');\n"
     "          onDone();\n"
     "        },\n"
     "      ),\n"
@@ -2500,9 +2497,9 @@ T12_GATES = [
 ]
 T12_EDITS = [(g, g.replace("if (isMacOS)", "if (isMacOS || isWindows)", 1)
                .replace("if (isMacOS &&", "if ((isMacOS || isWindows) &&", 1)) for g in T12_GATES] + [
-    ("  final screens = SetupFlow.screenCount(SetupPlatform.mac);\n",  # t06 Setup
-     "  final platform = isWindows ? SetupPlatform.windows : SetupPlatform.mac; // v1.7 t12\n"
-     "  final screens = SetupFlow.screenCount(platform);\n"),
+    ("  // 1.9.2: one list; a step is checked off from what this computer says now.\n",  # t06 Setup
+     "  // 1.9.2: one list; a step is checked off from what this computer says now.\n"
+     "  final platform = isWindows ? SetupPlatform.windows : SetupPlatform.mac; // v1.7 t12\n"),
     ("        platform: SetupPlatform.mac,\n", "        platform: platform,\n"),
     ("        canControl: () => bind.mainIsProcessTrusted(prompt: false),\n",
      "        canControl: () => bind.mainIsProcessTrusted(prompt: false),\n"

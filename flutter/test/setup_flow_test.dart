@@ -11,545 +11,380 @@ import 'package:flutter_hbb/desktop/kit/simple_settings.dart' show kDownloadUrl;
 Widget host(Widget w) => MaterialApp(theme: Kit.theme(), home: Scaffold(body: w));
 
 /// What the service hands back from Generate in these tests (src/password_lock.rs shape).
-const kMade = 'Abc23defGhjk45mnPqrs';
+const kMade = 'river-lamp-stone-maple-ocean-42';
+
+/// A pretend computer: what is on, and what Setup did to it.
+class Fake {
+  bool service, screen, control, input, rule;
+  final opened = <String>[], names = <String>[], steps = <int>[], copied = <String>[];
+  int fixes = 0, done = 0;
+  bool fixWorks = true;
+  Fake({this.service = false, this.screen = false, this.control = false, this.input = false, this.rule = false});
+  Fake.allOn() : this(service: true, screen: true, control: true, input: true, rule: true);
+
+  late final checks = [
+    AccessCheck(label: AccessWords.screen, why: '', read: () async => screen, fix: () async {}),
+    for (final l in [AccessWords.on, AccessWords.running, AccessWords.listening])
+      AccessCheck(
+          label: l,
+          why: '',
+          read: () async => service,
+          fix: () async {
+            fixes++;
+            service = fixWorks;
+          }),
+  ];
+
+  SetupFlow flow({
+    SetupPlatform platform = SetupPlatform.mac,
+    bool nameSet = false,
+    bool passwordSet = false,
+    Future<String>? computerName,
+    Future<String> Function()? generate,
+    Future<String> Function(String)? setPassword,
+    Future<MacAccess?> Function()? switchesNow,
+    Future<bool> Function()? clearSwitches,
+    Widget? thisComputer,
+  }) =>
+      SetupFlow(
+        platform: platform,
+        computerName: computerName ?? Future.value("Sam's MacBook Pro"),
+        nameSet: nameSet,
+        onName: (n) async => names.add(n),
+        canSeeScreen: () => screen,
+        canControl: () => control,
+        canMonitorInput: () => input,
+        switchesNow: switchesNow,
+        clearSwitches: clearSwitches,
+        openPane: opened.add,
+        canBeReached: () async => rule,
+        allowReach: () async {
+          fixes++;
+          rule = fixWorks;
+        },
+        passwordSet: passwordSet,
+        generatePassword: generate ?? () async => kMade,
+        setPassword: setPassword ?? (_) async => '',
+        readyChecks: checks,
+        thisComputer: thisComputer,
+        onStep: steps.add,
+        onDone: () => done++,
+        copyText: (t) async => copied.add(t),
+      );
+}
+
+String w(String key) => setupCopy[key]!;
 
 /// Scrolls the button into view first, as a buyer would on a small window.
 Future<void> tapText(WidgetTester tester, String text) async {
   await tester.ensureVisible(find.text(text));
   await tester.pump();
   await tester.tap(find.text(text));
+  await tester.pumpAndSettle();
 }
 
-SetupFlow flow({
-  SetupPlatform platform = SetupPlatform.mac,
-  Future<String>? computerName,
-  Future<void> Function(String)? onName,
-  bool Function()? canSeeScreen,
-  bool Function()? canControl,
-  void Function(String url)? openPane,
-  Future<bool> Function()? canBeReached,
-  Future<void> Function()? allowReach,
-  bool passwordSet = false,
-  Future<String> Function()? generatePassword,
-  Future<String> Function(String)? setPassword,
-  bool passwordOnly = false,
-  int startStep = 0,
-  void Function(int)? onStep,
-  VoidCallback? onDone,
-  bool ready = false,
-  bool Function()? canMonitorInput,
-  List<AccessCheck> readyChecks = const [],
-  Widget? thisComputer,
-  Future<void> Function(String)? copyText,
-  Future<MacAccess?> Function()? switchesNow,
-  Future<bool> Function()? clearSwitches,
-}) =>
-    SetupFlow(
-      platform: platform,
-      computerName: computerName ?? Future.value("Sam's MacBook Pro"),
-      onName: onName ?? (_) async {},
-      canSeeScreen: canSeeScreen ?? () => false,
-      canControl: canControl ?? () => false,
-      openPane: openPane ?? (_) {},
-      canBeReached: canBeReached ?? () async => false,
-      allowReach: allowReach ?? () async {},
-      passwordSet: passwordSet,
-      generatePassword: generatePassword ?? () async => kMade,
-      setPassword: setPassword ?? (_) async => '',
-      passwordOnly: passwordOnly,
-      startStep: startStep,
-      onStep: onStep ?? (_) {},
-      onDone: onDone ?? () {},
-      ready: ready,
-      canMonitorInput: canMonitorInput,
-      readyChecks: readyChecks,
-      thisComputer: thisComputer,
-      copyText: copyText ?? (_) async {},
-      switchesNow: switchesNow,
-      clearSwitches: clearSwitches,
-    );
+/// One more look at the computer.
+Future<void> look(WidgetTester tester) async {
+  await tester.pump(const Duration(seconds: 1));
+  await tester.pumpAndSettle();
+}
+
+Future<void> open(WidgetTester tester, SetupFlow f) async {
+  await tester.pumpWidget(host(f));
+  await tester.pumpAndSettle();
+}
+
+/// The open step: the only one with its button showing.
+bool isOpen(SetupStep s) => find
+    .descendant(of: find.byKey(SetupFlow.stepKey(s)), matching: find.byType(FilledButton))
+    .evaluate()
+    .isNotEmpty;
+bool isChecked(SetupStep s) => find
+    .descendant(of: find.byKey(SetupFlow.stepKey(s)), matching: find.byIcon(Icons.check_circle))
+    .evaluate()
+    .isNotEmpty;
+
+const mac = [SetupStep.name, SetupStep.service, SetupStep.screen, SetupStep.control, SetupStep.input, SetupStep.password];
 
 void main() {
-  group('screen 1: name this Mac', () {
-    testWidgets('prefills the computer name and saves it', (tester) async {
-      final got = <String>[];
-      await tester.pumpWidget(host(flow(onName: (n) async => got.add(n))));
-      await tester.pump();
-      expect(find.text(setupCopy['name.title']!), findsOneWidget);
-      expect(find.text('Step 1 of 3'), findsOneWidget);
-      expect(find.text("Sam's MacBook Pro"), findsOneWidget);
-      await tester.enterText(find.byKey(SetupFlow.nameKey), '  Edit Bay 2 ');
-      await tapText(tester, setupCopy['next']!);
-      await tester.pumpAndSettle();
-      expect(got, ['Edit Bay 2']);
-      expect(find.text(setupCopy['allow.title']!), findsOneWidget);
+  group('the list', () {
+    testWidgets('a new Mac, top to bottom: one step open at a time, each checks itself off', (tester) async {
+      final mine = Fake();
+      await open(tester, mine.flow());
+      void at(int i) {
+        for (var k = 0; k < mac.length; k++) {
+          expect(isChecked(mac[k]), k < i, reason: '${mac[k]} at step $i');
+          expect(isOpen(mac[k]), k == i, reason: '${mac[k]} at step $i');
+        }
+        expect(find.text('$i of 6 done'), findsOneWidget);
+      }
+
+      at(0);
+      await tapText(tester, w('name.button'));
+      expect(mine.names, ["Sam's MacBook Pro"]);
+      at(1);
+      await tapText(tester, w('service.button'));
+      at(2);
+      await tapText(tester, w('screen.button'));
+      at(2); // clicking is not enough: the switch has to be on
+      mine.screen = true;
+      await look(tester);
+      at(3);
+      mine.control = true;
+      await look(tester);
+      at(4);
+      mine.input = true;
+      await look(tester);
+      at(5);
+      await tapText(tester, passwordCopy['generate']!);
+      expect(find.text(kMade), findsOneWidget);
+      expect(find.text(w('skip')), findsNothing, reason: 'it is made: nothing to skip');
+      await tapText(tester, passwordCopy['saved.button']!);
+      expect(find.text('6 of 6 done'), findsOneWidget);
+      expect(find.text(w('list.done')), findsOneWidget);
+      expect(mine.opened, [kScreenRecordingPane], reason: 'nothing opens by itself');
+      expect(mine.steps, [0, 1, 2, 3, 4, 5]);
+      await tapText(tester, w('list.next'));
+      expect(find.text(w('ready.title')), findsOneWidget);
+      expect(mine.done, 0);
+      await tapText(tester, w('ready.done'));
+      expect(mine.done, 1);
     });
 
-    testWidgets('a blank name is refused with one thing to do', (tester) async {
-      final got = <String>[];
-      await tester.pumpWidget(host(flow(onName: (n) async => got.add(n))));
+    testWidgets('what is already on starts checked; everything on: nothing to do but go on', (tester) async {
+      await open(tester, (Fake.allOn()..control = false).flow(nameSet: true, passwordSet: true));
+      expect(find.text('5 of 6 done'), findsOneWidget);
+      expect(isOpen(SetupStep.control), isTrue);
+      await tester.pumpWidget(const SizedBox());
+      await open(tester, Fake.allOn().flow(nameSet: true, passwordSet: true));
+      expect(find.text('6 of 6 done'), findsOneWidget);
+      expect(find.text(w('list.next')), findsOneWidget);
+      expect(find.text(w('list.only')), findsNothing);
+    });
+
+    testWidgets('Quit & Reopen comes back to the same step', (tester) async {
+      final mine = Fake(service: true, screen: true);
+      await open(tester, mine.flow(nameSet: true));
+      expect(isOpen(SetupStep.control), isTrue);
+    });
+
+    testWidgets('no step opens before the first look is back', (tester) async {
+      final answer = Completer<MacAccess?>();
+      await tester.pumpWidget(host(Fake().flow(nameSet: true, switchesNow: () => answer.future)));
       await tester.pump();
-      await tester.enterText(find.byKey(SetupFlow.nameKey), '   ');
-      await tapText(tester, setupCopy['next']!);
-      await tester.pump();
-      expect(got, isEmpty);
-      expect(find.text(setupCopy['name.blank']!), findsOneWidget);
-      expect(find.text(setupCopy['name.title']!), findsOneWidget);
+      expect(find.text(w('list.loading')), findsOneWidget);
+      expect(mac.where(isOpen), isEmpty);
+      answer.complete(const MacAccess(screen: true, control: true, input: true));
+      await tester.pumpAndSettle();
+      expect(isOpen(SetupStep.service), isTrue);
+    });
+
+    testWidgets('a small window scrolls to the open step', (tester) async {
+      tester.view.physicalSize = const Size(420, 480);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await open(tester, (Fake.allOn()).flow(nameSet: true));
+      expect(tester.takeException(), isNull);
+      expect(tester.getRect(find.byKey(UnattendedPasswordPanel.makeKey)).bottom, lessThanOrEqualTo(480));
+    });
+
+    testWidgets('only connecting from here: one click out', (tester) async {
+      final mine = Fake();
+      await open(tester, mine.flow());
+      await tapText(tester, w('list.only'));
+      expect(mine.done, 1);
+    });
+
+    testWidgets('stops looking once the list is behind it', (tester) async {
+      var looks = 0;
+      await open(
+          tester,
+          Fake.allOn().flow(
+              nameSet: true,
+              passwordSet: true,
+              thisComputer: const Text('THE CARD'),
+              switchesNow: () async {
+                looks++;
+                return const MacAccess(screen: true, control: true, input: true);
+              }));
+      await tapText(tester, w('list.next'));
+      final then = looks;
+      await tester.pump(const Duration(seconds: 3));
+      expect(looks, then);
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  group('skipping', () {
+    testWidgets('says what it costs first, then moves on; the row brings it back', (tester) async {
+      await open(tester, Fake.allOn().flow(nameSet: true));
+      await tapText(tester, w('skip'));
+      expect(find.text(w('password.skip.why')), findsOneWidget);
+      await tapText(tester, w('skip.back'));
+      expect(find.text(w('password.skip.why')), findsNothing);
+      await tapText(tester, w('skip'));
+      await tapText(tester, w('skip.confirm'));
+      expect(find.text(w('skipped')), findsOneWidget);
+      expect(find.text('5 of 6 done'), findsOneWidget, reason: 'skipped is not done');
+      expect(find.text(w('list.skipped')), findsOneWidget);
+      await tapText(tester, w('redo'));
+      expect(isOpen(SetupStep.password), isTrue);
+    });
+
+    testWidgets('a skipped switch that goes on later still gets its check', (tester) async {
+      final mine = Fake.allOn()..screen = false;
+      await open(tester, mine.flow(nameSet: true, passwordSet: true));
+      await tapText(tester, w('skip'));
+      await tapText(tester, w('skip.confirm'));
+      mine.screen = true;
+      await look(tester);
+      expect(find.text('6 of 6 done'), findsOneWidget);
+    });
+  });
+
+  group('name', () {
+    testWidgets('a blank name is refused with one thing to do; Change opens it again', (tester) async {
+      final mine = Fake.allOn();
+      await open(tester, mine.flow(passwordSet: true));
+      await tester.enterText(find.byKey(SetupFlow.nameKey), '  ');
+      await tapText(tester, w('name.button'));
+      expect(find.text(w('name.blank')), findsOneWidget);
+      expect(mine.names, isEmpty);
+      await tester.enterText(find.byKey(SetupFlow.nameKey), ' Edit Bay 2 ');
+      await tapText(tester, w('name.button'));
+      expect(mine.names, ['Edit Bay 2']);
+      await tapText(tester, w('change'));
+      expect(isOpen(SetupStep.name), isTrue);
     });
 
     testWidgets('typing before the computer name arrives keeps what was typed', (tester) async {
       final name = Completer<String>();
-      await tester.pumpWidget(host(flow(computerName: name.future)));
+      await open(tester, Fake().flow(computerName: name.future));
       await tester.enterText(find.byKey(SetupFlow.nameKey), 'Stage Left');
-      name.complete('Studio Mac');
-      await tester.pump();
+      name.complete('mac-mini');
+      await tester.pumpAndSettle();
       expect(find.text('Stage Left'), findsOneWidget);
     });
   });
 
-  group('screen 2: one switch at a time', () {
-    const after = Duration(milliseconds: 1200); // SetupFlow.moveOnAfter
-
-    /// Three switches, each turned on by the test.
-    SetupFlow three(Map<String, bool> on, {List<String>? opened, Future<bool> Function()? clear}) => flow(
-        startStep: 1,
-        openPane: opened?.add,
-        canSeeScreen: () => on['screen']!,
-        canControl: () => on['control']!,
-        canMonitorInput: () => on['input']!,
-        clearSwitches: clear);
-
-    testWidgets('shows only the first missing switch, with where it sits among the three', (tester) async {
-      await tester.pumpWidget(host(three({'screen': false, 'control': false, 'input': false})));
-      expect(find.text('Step 2 of 3'), findsOneWidget);
-      expect(find.text('Switch 1 of 3'), findsOneWidget);
-      expect(find.text(setupCopy['allow.screen']!), findsOneWidget);
-      expect(find.text(setupCopy['allow.screen.button']!), findsOneWidget);
-      expect(find.text(setupCopy['allow.control.button']!), findsNothing);
-      expect(find.text(setupCopy['allow.input.button']!), findsNothing);
-      for (final name in [AccessWords.screen, AccessWords.control, AccessWords.input]) {
-        expect(find.text(name), findsOneWidget);
-      }
+  group('let your other computers in', () {
+    testWidgets('a No to the password box says what to do, and it can be tried again', (tester) async {
+      final mine = Fake()..fixWorks = false;
+      await open(tester, mine.flow(nameSet: true));
+      await tapText(tester, w('service.button'));
+      expect(find.text(w('service.failed')), findsOneWidget);
+      expect(isOpen(SetupStep.service), isTrue);
+      mine.fixWorks = true;
+      await tapText(tester, w('service.button'));
+      expect(isChecked(SetupStep.service), isTrue);
+      expect(mine.fixes, 2);
     });
 
-    testWidgets('the button opens the exact pane for that switch', (tester) async {
-      final opened = <String>[];
-      final on = {'screen': false, 'control': false, 'input': false};
-      await tester.pumpWidget(host(three(on, opened: opened)));
-      await tapText(tester, setupCopy['allow.screen.button']!);
-      await tester.pump();
-      expect(opened, ['x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture']);
-      expect(find.text(setupCopy['allow.waiting']!), findsOneWidget);
-      on['screen'] = true;
-      await tester.pump(const Duration(seconds: 1));
-      await tapText(tester, setupCopy['allow.control.button']!);
-      on['control'] = true;
-      await tester.pump(const Duration(seconds: 1));
-      await tapText(tester, setupCopy['allow.input.button']!);
-      expect(opened.skip(1), [
-        'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility',
-        'x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent',
-      ]);
-    });
-
-    testWidgets('moves on by itself and never opens a pane on its own', (tester) async {
-      final opened = <String>[];
-      final steps = <int>[];
-      final on = {'screen': false, 'control': false, 'input': false};
-      await tester.pumpWidget(host(SetupFlow(
-          computerName: Future.value('x'),
-          onName: (_) async {},
-          startStep: 1,
-          canSeeScreen: () => on['screen']!,
-          canControl: () => on['control']!,
-          canMonitorInput: () => on['input']!,
-          openPane: opened.add,
-          canBeReached: () async => false,
-          allowReach: () async {},
-          passwordSet: false,
-          generatePassword: () async => kMade,
-          setPassword: (_) async => '',
-          onStep: steps.add,
-          onDone: () {},
-          ready: false)));
-
-      on['screen'] = true;
-      await tester.pump(const Duration(seconds: 1));
-      expect(find.text('Switch 2 of 3'), findsOneWidget);
-      expect(find.text(setupCopy['allow.control']!), findsOneWidget);
-      expect(find.text(setupCopy['allow.screen.button']!), findsNothing);
-
-      on['control'] = true;
-      await tester.pump(const Duration(seconds: 1));
-      expect(find.text('Switch 3 of 3'), findsOneWidget);
-      expect(find.text(setupCopy['allow.input']!), findsOneWidget);
-
-      on['input'] = true;
-      await tester.pump(const Duration(seconds: 1));
-      expect(find.text(setupCopy['allow.all']!), findsOneWidget, reason: 'the last check stays up a moment');
-      expect(steps, isEmpty);
-      await tester.pump(after);
-      expect(find.text(setupCopy['password.title']!), findsOneWidget);
-      expect(steps, [2]);
-      expect(opened, isEmpty, reason: 'moving on must not take over System Settings while someone is in it');
-    });
-
-    testWidgets('opened with everything on: says so and waits for Continue', (tester) async {
-      await tester.pumpWidget(host(three({'screen': true, 'control': true, 'input': true})));
-      expect(find.text(setupCopy['allow.all']!), findsOneWidget);
-      await tester.pump(const Duration(seconds: 5));
-      expect(find.text(setupCopy['allow.title']!), findsOneWidget);
-      await tapText(tester, setupCopy['next']!);
-      await tester.pump();
-      expect(find.text(setupCopy['password.title']!), findsOneWidget);
-    });
-
-    testWidgets('a switch going back off before Setup moves on keeps it here', (tester) async {
-      final on = {'screen': true, 'control': true, 'input': false};
-      await tester.pumpWidget(host(three(on)));
-      on['input'] = true;
-      await tester.pump(const Duration(seconds: 1));
-      on['input'] = false;
-      await tester.pump(const Duration(seconds: 1));
-      await tester.pump(after);
-      expect(find.text(setupCopy['allow.input']!), findsOneWidget);
-    });
-
-    testWidgets('Quit & Reopen is only mentioned for the switches where macOS asks it', (tester) async {
-      final on = {'screen': false, 'control': false, 'input': false};
-      await tester.pumpWidget(host(three(on)));
-      expect(find.text(setupCopy['allow.quit']!), findsOneWidget);
-      on['screen'] = true;
-      await tester.pump(const Duration(seconds: 1));
-      expect(find.text(setupCopy['allow.quit']!), findsNothing);
-      on['control'] = true;
-      await tester.pump(const Duration(seconds: 1));
-      expect(find.text(setupCopy['allow.quit']!), findsOneWidget);
-    });
-
-    testWidgets('the window not noticing Screen Recording does not hold Setup up', (tester) async {
-      // macOS can keep a running process's answer until it restarts: the window still reads off.
-      var fresh = const MacAccess(screen: false, control: false, input: false);
-      await tester.pumpWidget(host(flow(
-          startStep: 1,
-          canSeeScreen: () => false,
-          canControl: () => false,
-          canMonitorInput: () => false,
-          switchesNow: () async => fresh)));
-      expect(find.text(setupCopy['allow.screen']!), findsOneWidget);
-      fresh = const MacAccess(screen: true, control: false, input: false);
-      await tester.pump(const Duration(seconds: 1));
-      await tester.pump();
-      expect(find.text(setupCopy['allow.control']!), findsOneWidget);
-      fresh = const MacAccess(screen: true, control: true, input: true);
-      await tester.pump(const Duration(seconds: 1));
-      await tester.pump();
-      await tester.pump(after);
-      expect(find.text(setupCopy['password.title']!), findsOneWidget);
-    });
-
-    testWidgets('no answer from the new read falls back on the window', (tester) async {
-      await tester.pumpWidget(host(flow(
-          startStep: 1,
-          canSeeScreen: () => true,
-          canControl: () => false,
-          switchesNow: () async => null)));
-      await tester.pump(const Duration(seconds: 1));
-      await tester.pump();
-      expect(find.text(setupCopy['allow.control']!), findsOneWidget);
-    });
-
-    testWidgets('skipping says what it costs before it skips', (tester) async {
-      await tester.pumpWidget(host(flow(startStep: 1)));
-      expect(find.text(setupCopy['allow.skip.why']!), findsNothing);
-      await tapText(tester, setupCopy['skip']!);
-      await tester.pump();
-      expect(find.text(setupCopy['allow.skip.why']!), findsOneWidget);
-      expect(find.text(setupCopy['password.title']!), findsNothing);
-      await tapText(tester, setupCopy['skip.confirm']!);
-      await tester.pump();
-      expect(find.text(setupCopy['password.title']!), findsOneWidget);
-    });
-
-    testWidgets('stops polling once it leaves the screen', (tester) async {
-      var reads = 0;
-      await tester.pumpWidget(host(flow(startStep: 1, canSeeScreen: () {
-        reads++;
-        return true;
-      }, canControl: () => true)));
-      await tapText(tester, setupCopy['next']!);
-      await tester.pump();
-      final after = reads;
-      await tester.pump(const Duration(seconds: 5));
-      expect(reads, after);
-    });
-
-    group('Switch is on but still not working?', () {
-      testWidgets('hidden without a way to clear, offered with one button and what it costs', (tester) async {
-        await tester.pumpWidget(host(flow(startStep: 1)));
-        expect(find.text(AccessWords.stuckTitle), findsNothing);
-        await tester.pumpWidget(host(flow(startStep: 1, clearSwitches: () async => true)));
-        expect(find.text('Switch is on but still not working?'), findsOneWidget);
-        expect(find.textContaining("You'll need to turn them back on."), findsOneWidget);
-        expect(find.text(AccessWords.stuckButton), findsOneWidget);
-      });
-
-      testWidgets('clearing goes back to the first switch and says they are off', (tester) async {
-        final on = {'screen': true, 'control': false, 'input': false};
-        var cleared = 0;
-        await tester.pumpWidget(host(three(on, clear: () async {
-          cleared++;
-          on.updateAll((_, __) => false);
-          return true;
-        })));
-        expect(find.text(setupCopy['allow.control']!), findsOneWidget);
-        await tapText(tester, AccessWords.stuckButton);
-        await tester.pump();
-        await tester.pump();
-        expect(cleared, 1);
-        expect(find.text(setupCopy['allow.screen']!), findsOneWidget);
-        expect(find.text('Switch 1 of 3'), findsOneWidget);
-        expect(find.text(AccessWords.stuckDone), findsOneWidget);
-        expect(find.text(setupCopy['allow.waiting']!), findsOneWidget, reason: 'the clear already opened the pane');
-      });
-
-      testWidgets('offered with everything on too, and clearing from there goes back to the first switch', (tester) async {
-        final on = {'screen': true, 'control': true, 'input': true};
-        await tester.pumpWidget(host(three(on, clear: () async {
-          on.updateAll((_, __) => false);
-          return true;
-        })));
-        expect(find.text(setupCopy['allow.all']!), findsOneWidget);
-        await tapText(tester, AccessWords.stuckButton);
-        await tester.pump();
-        await tester.pump();
-        expect(find.text(setupCopy['allow.screen']!), findsOneWidget);
-        expect(find.text(AccessWords.stuckDone), findsOneWidget, reason: 'the word stays after the card changes');
-      });
-
-      testWidgets('a clear that failed says what to do and leaves the switch where it was', (tester) async {
-        final on = {'screen': true, 'control': false, 'input': false};
-        await tester.pumpWidget(host(three(on, clear: () async => false)));
-        await tapText(tester, AccessWords.stuckButton);
-        await tester.pump();
-        await tester.pump();
-        expect(find.text(AccessWords.stuckFailed), findsOneWidget);
-        expect(find.text(setupCopy['allow.control']!), findsOneWidget);
-      });
-
-      testWidgets('a clear that throws reads as failed', (tester) async {
-        await tester.pumpWidget(host(flow(startStep: 1, clearSwitches: () async => throw 'no')));
-        await tapText(tester, AccessWords.stuckButton);
-        await tester.pump();
-        await tester.pump();
-        expect(find.text(AccessWords.stuckFailed), findsOneWidget);
-      });
+    testWidgets('it stays checked while a switch going on restarts the service', (tester) async {
+      final mine = Fake(service: true);
+      await open(tester, mine.flow(nameSet: true));
+      mine.service = false;
+      mine.screen = true;
+      await look(tester);
+      expect(isChecked(SetupStep.service), isTrue);
+      expect(isOpen(SetupStep.control), isTrue);
     });
   });
 
-  group('screen 3: Unattended Password (typed or made here, 1.8.1 decision 2)', () {
-    testWidgets('Generate one shows it once; one click after it finishes', (tester) async {
-      var made = 0, done = 0;
-      await tester.pumpWidget(host(flow(
-          startStep: 2,
-          generatePassword: () async {
-            made++;
-            return kMade;
-          },
-          onDone: () => done++)));
-      expect(find.text('Step 3 of 3'), findsOneWidget);
-      expect(find.byKey(UnattendedPasswordPanel.ownKey), findsOneWidget, reason: 'or type your own');
-      expect(find.text(setupCopy['done']!), findsNothing);
-      await tapText(tester, passwordCopy['generate']!);
-      await tester.pump();
-      expect(made, 1);
-      expect(find.text(kMade), findsOneWidget);
-      expect(find.text(passwordCopy['shown.body']!), findsOneWidget);
-      await tapText(tester, passwordCopy['saved.button']!);
-      expect(done, 1, reason: '1.9.2: no second Finish');
+  group("the Mac's switches", () {
+    testWidgets('each button opens its own pane, and says what to do while it waits', (tester) async {
+      final mine = Fake(service: true);
+      await open(tester, mine.flow(nameSet: true));
+      expect(find.text(w('allow.missing')), findsNothing);
+      await tapText(tester, w('screen.button'));
+      expect(find.text(w('allow.waiting')), findsOneWidget);
+      expect(find.text(w('allow.missing')), findsOneWidget);
+      mine.screen = true;
+      await look(tester);
+      await tapText(tester, w('control.button'));
+      expect(find.text(w('allow.quit')), findsNothing, reason: 'macOS does not ask that for Accessibility');
+      mine.control = true;
+      await look(tester);
+      await tapText(tester, w('input.button'));
+      expect(mine.opened, [kScreenRecordingPane, kAccessibilityPane, kInputMonitoringPane]);
     });
 
-    testWidgets('a refusal says so, shows no password and does not finish', (tester) async {
-      await tester.pumpWidget(host(flow(startStep: 2, generatePassword: () async => '')));
-      await tapText(tester, passwordCopy['generate']!);
-      await tester.pump();
-      expect(find.text(passwordCopy['failed']!), findsOneWidget);
-      expect(find.text(setupCopy['done']!), findsNothing);
-      expect(find.byKey(UnattendedPasswordPanel.shownKey), findsNothing);
+    testWidgets('a switch that goes back off opens its step again', (tester) async {
+      final mine = Fake(service: true, screen: true);
+      await open(tester, mine.flow(nameSet: true));
+      expect(isOpen(SetupStep.control), isTrue);
+      mine.screen = false;
+      await look(tester);
+      expect(isOpen(SetupStep.screen), isTrue);
     });
 
-    testWidgets('skipping says what it costs, then finishes', (tester) async {
-      var done = 0;
-      await tester.pumpWidget(host(flow(startStep: 2, onDone: () => done++)));
-      await tapText(tester, setupCopy['skip']!);
-      await tester.pump();
-      expect(find.text(setupCopy['password.skip.why']!), findsOneWidget);
-      expect(done, 0);
-      await tapText(tester, setupCopy['skip.confirm']!);
-      expect(done, 1);
+    testWidgets('what macOS says now wins over the window; no answer falls back on it', (tester) async {
+      final mine = Fake(service: true);
+      MacAccess? now = const MacAccess(screen: true, control: false, input: false);
+      await open(tester, mine.flow(nameSet: true, switchesNow: () async => now));
+      expect(isOpen(SetupStep.control), isTrue);
+      now = null;
+      mine.screen = mine.control = true;
+      await look(tester);
+      expect(isOpen(SetupStep.input), isTrue);
     });
 
-    testWidgets('opened again with a password set (made here or typed): Finish needs nothing', (tester) async {
-      // 1.8.1 decision 2 (rewritten from 1.8.0's "a password typed in 1.7: asks for one made here"):
-      // a typed password counts the same, so Setup no longer asks to replace it.
-      var done = 0;
-      await tester.pumpWidget(host(flow(startStep: 2, passwordSet: true, onDone: () => done++)));
-      expect(find.text(passwordCopy['change']!), findsOneWidget);
-      await tapText(tester, setupCopy['done']!);
-      expect(done, 1);
-    });
-
-    testWidgets('a typed password: the service takes it and Finish follows; Replace asks first', (tester) async {
-      final typed = <String>[];
-      var made = 0;
-      await tester.pumpWidget(host(flow(
-          startStep: 2,
-          passwordSet: true,
-          setPassword: (p) async {
-            typed.add(p);
-            return '';
-          },
-          generatePassword: () async {
-            made++;
-            return kMade;
-          })));
-      await tapText(tester, passwordCopy['change']!);
-      await tester.pump();
-      expect(find.text(passwordCopy['confirm.title']!), findsOneWidget);
-      await tapText(tester, passwordCopy['confirm.cancel']!);
-      await tester.pump();
-      expect(made, 0, reason: 'nothing replaced before Replace');
-      expect(typed, isEmpty);
-      await tapText(tester, passwordCopy['change']!);
-      await tester.pump();
-      await tapText(tester, passwordCopy['confirm.replace']!);
-      await tester.pump();
-      await tapText(tester, passwordCopy['own']!);
-      await tester.pump();
-      await tester.enterText(find.byKey(UnattendedPasswordPanel.typedKey), 'church-sound-booth-7');
-      await tapText(tester, passwordCopy['save']!);
-      await tester.pump();
-      expect(typed, ['church-sound-booth-7']);
-      expect(made, 0);
-      expect(find.text(passwordCopy['saved']!), findsOneWidget);
-    });
-
-    testWidgets('the password step alone, with Later (nothing opens it in 1.8.1)', (tester) async {
-      var done = 0;
-      await tester.pumpWidget(host(flow(passwordOnly: true, ready: true, onDone: () => done++)));
-      expect(find.text(setupCopy['later.title']!), findsOneWidget);
-      expect(find.text(setupCopy['later.body']!), findsOneWidget);
-      expect(find.textContaining('Step '), findsNothing, reason: 'one screen, no step count');
-      await tapText(tester, setupCopy['later']!);
-      await tester.pump();
-      expect(find.text(setupCopy['later.why']!), findsOneWidget);
-      await tapText(tester, setupCopy['skip.confirm']!);
-      await tester.pump();
-      expect(done, 1, reason: 'Later closes it; no Ready screen');
-      expect(SetupFlow.screenCount(SetupPlatform.mac), 3, reason: 'a first launch still has all three');
-    });
-  });
-
-  group('the flow', () {
-    testWidgets('reports each screen so a Quit & Reopen comes back to it', (tester) async {
-      final steps = <int>[];
-      await tester.pumpWidget(host(flow(onStep: steps.add, canSeeScreen: () => true, canControl: () => true)));
-      await tester.pump();
-      await tapText(tester, setupCopy['next']!);
-      await tester.pumpAndSettle();
-      await tapText(tester, setupCopy['next']!);
-      await tester.pump();
-      expect(steps, [1, 2]);
-    });
-
-  });
-
-  // v1.7 ticket 12: Windows asks to let other computers reach it in place of the Mac step.
-  group('screen 2 on Windows: let other computers reach this one', () {
-    Future<void> toReach(WidgetTester tester, SetupFlow f) async {
-      await tester.pumpWidget(host(f));
-      await tester.pump();
-      await tapText(tester, setupCopy['next']!);
-      await tester.pump();
-    }
-
-    testWidgets('three screens, the middle one is reach, not the Mac step', (tester) async {
-      await tester.pumpWidget(host(flow(platform: SetupPlatform.windows, computerName: Future.value('FRONT-DESK'))));
-      await tester.pump();
-      expect(find.text('Step 1 of 3'), findsOneWidget);
-      expect(find.text('Name this computer'), findsOneWidget);
-      expect(find.text(setupCopy['name.body@windows']!), findsOneWidget);
-      await tapText(tester, setupCopy['next']!);
-      await tester.pump();
-      expect(find.text(setupCopy['reach.title']!), findsOneWidget);
-      expect(find.text(setupCopy['allow.title']!), findsNothing);
-      expect(find.text('Step 2 of 3'), findsOneWidget);
-    });
-
-    testWidgets('already allowed (the installer did it) shows green and Continue works', (tester) async {
-      await toReach(tester, flow(platform: SetupPlatform.windows, canBeReached: () async => true));
-      await tester.pump();
-      expect(find.text(setupCopy['allow.on']!), findsOneWidget);
-      expect(find.text(setupCopy['reach.button']!), findsNothing);
-      await tapText(tester, setupCopy['next']!);
-      await tester.pump();
-      expect(find.text(setupCopy['password.title']!), findsOneWidget);
-    });
-
-    testWidgets('Allow asks Windows once, then turns green when the rule is there', (tester) async {
-      var allowed = false, asked = 0;
-      await toReach(
+    testWidgets('on but still not working: offered after the click, and clearing starts over', (tester) async {
+      final mine = Fake(service: true, screen: true);
+      await open(
           tester,
-          flow(
-              platform: SetupPlatform.windows,
-              canBeReached: () async => allowed,
-              allowReach: () async {
-                asked++;
-                allowed = true;
+          mine.flow(
+              nameSet: true,
+              clearSwitches: () async {
+                mine.screen = false;
+                return true;
               }));
-      await tester.pump();
-      final next = tester.widget<FilledButton>(find.widgetWithText(FilledButton, setupCopy['next']!));
-      expect(next.onPressed, isNull);
-      await tapText(tester, setupCopy['reach.button']!);
-      await tester.pumpAndSettle();
-      expect(asked, 1);
-      expect(find.text(setupCopy['allow.on']!), findsOneWidget);
-      expect(find.text(setupCopy['reach.failed']!), findsNothing);
+      expect(find.text(AccessWords.stuckTitle), findsNothing);
+      await tapText(tester, w('control.button'));
+      expect(find.text(AccessWords.stuckTitle), findsOneWidget);
+      await tapText(tester, AccessWords.stuckButton);
+      expect(isOpen(SetupStep.screen), isTrue);
+    });
+  });
+
+  group('password', () {
+    testWidgets('a refusal says so and checks nothing off', (tester) async {
+      await open(tester, Fake.allOn().flow(nameSet: true, generate: () async => ''));
+      await tapText(tester, passwordCopy['generate']!);
+      expect(find.text(passwordCopy['failed']!), findsOneWidget);
+      expect(isChecked(SetupStep.password), isFalse);
     });
 
-    testWidgets('a No at the Windows prompt says the one thing to do next', (tester) async {
-      await toReach(tester, flow(platform: SetupPlatform.windows));
-      await tester.pump();
-      await tapText(tester, setupCopy['reach.button']!);
-      await tester.pumpAndSettle();
-      expect(find.text(setupCopy['reach.failed']!), findsOneWidget);
-      expect(find.text(setupCopy['reach.button']!), findsOneWidget);
+    testWidgets('a typed one: what the service refuses is said, what it takes is checked off', (tester) async {
+      await open(tester,
+          Fake.allOn().flow(nameSet: true, setPassword: (p) async => p == 'Tr0ut-river9' ? '' : 'Use at least 8 characters.'));
+      await tapText(tester, passwordCopy['own']!);
+      await tester.enterText(find.byKey(UnattendedPasswordPanel.typedKey), 'abc');
+      await tapText(tester, passwordCopy['save']!);
+      expect(find.text('Use at least 8 characters.'), findsOneWidget);
+      await tester.enterText(find.byKey(UnattendedPasswordPanel.typedKey), 'Tr0ut-river9');
+      await tapText(tester, passwordCopy['save']!);
+      expect(isChecked(SetupStep.password), isTrue);
     });
+  });
 
-    testWidgets('turns green live if it gets allowed some other way', (tester) async {
-      var allowed = false;
-      await toReach(tester,
-          flow(platform: SetupPlatform.windows, canBeReached: () async => allowed));
-      await tester.pump();
-      expect(find.text(setupCopy['allow.on']!), findsNothing);
-      allowed = true;
-      await tester.pump(const Duration(seconds: 1));
-      await tester.pump();
-      expect(find.text(setupCopy['allow.on']!), findsOneWidget);
-      await tapText(tester, setupCopy['next']!); // leave the screen so the poll stops
-      await tester.pump();
-    });
-
-    testWidgets('skipping says what it costs before it skips', (tester) async {
-      await toReach(tester, flow(platform: SetupPlatform.windows));
-      await tester.pump();
-      await tapText(tester, setupCopy['skip']!);
-      await tester.pump();
-      expect(find.text(setupCopy['reach.skip.why']!), findsOneWidget);
-      await tapText(tester, setupCopy['skip.confirm']!);
-      await tester.pump();
-      expect(find.text(setupCopy['password.title']!), findsOneWidget);
-      expect(find.text(setupCopy['password.body']!), findsOneWidget);
+  group('Windows', () {
+    testWidgets('four steps, no Mac switches, and the words say computer', (tester) async {
+      final mine = Fake();
+      await open(tester, mine.flow(platform: SetupPlatform.windows));
+      expect(find.text('Set up this computer'), findsOneWidget);
+      expect(find.text('0 of 4 done'), findsOneWidget);
+      expect(find.byKey(SetupFlow.stepKey(SetupStep.screen)), findsNothing);
+      await tapText(tester, w('name.button'));
+      expect(find.text(w('service.note@windows')), findsOneWidget);
+      mine.service = true;
+      await look(tester);
+      mine.fixWorks = false;
+      await tapText(tester, w('reach.button'));
+      expect(find.text(w('reach.failed')), findsOneWidget);
+      mine.fixWorks = true;
+      await tapText(tester, w('reach.button'));
+      expect(isOpen(SetupStep.password), isTrue);
     });
 
     test('the rule commands: read without admin, add asks Windows once, path quoted', () {
@@ -586,30 +421,13 @@ void main() {
       expect(windowsComputerName({'COMPUTERNAME': 'FRONT-DESK'}, 'something-else'), 'FRONT-DESK');
       expect(windowsComputerName({}, 'Front-Desk'), 'Front-Desk');
     });
+
   });
 
-  group('first launch only', () {
     test('Setup shows until it has been finished once', () {
       expect(setupNeeded(''), isTrue);
       expect(setupNeeded('Y'), isFalse);
     });
-
-    test('opens on the saved screen, else the first', () {
-      expect(setupStartStep('', 3), 0);
-      expect(setupStartStep('1', 3), 1);
-      expect(setupStartStep('2', 3), 2);
-      expect(setupStartStep('3', 3), 0);
-      expect(setupStartStep('-1', 3), 0);
-      expect(setupStartStep('x', 3), 0);
-    });
-  });
-
-  testWidgets('screen 3 offers to type a password or Generate one, in plain words', (tester) async {
-    await tester.pumpWidget(host(flow(startStep: 2)));
-    expect(find.byKey(UnattendedPasswordPanel.makeKey), findsOneWidget);
-    expect(find.text(passwordCopy['generate']!), findsOneWidget);
-    expect(find.text(passwordCopy['choose']!), findsOneWidget);
-  });
 
   test('no jargon in what the buyer reads', () {
     final banned = RegExp(r'\b(permission|permissions|accessibility api|port|firewall|ip|codec|tcc|daemon|id)\b',
@@ -637,81 +455,44 @@ void main() {
     expect(AccessWords.stuckBody, contains("You'll need to turn them back on."));
   });
 
-  // v1.7 ticket 21: opened app to Ready, then the other computer.
-  group('first run: Ready and the other computer', () {
-    testWidgets('1.9.2: opens straight on step 1, which says how long it takes', (tester) async {
-      await tester.pumpWidget(host(flow()));
-      await tester.pump();
-      expect(find.text('Step 1 of 3'), findsOneWidget);
-      expect(find.textContaining('It takes about a minute'), findsOneWidget);
-    });
+  // v1.7 ticket 21: then the other computer.
+  group('the other computer', () {
+    Future<void> there(WidgetTester tester, Fake mine, {bool passwordSet = true, Widget? card}) async {
+      await open(tester, mine.flow(nameSet: true, passwordSet: passwordSet, computerName: Future.value('Tori Laptop'), thisComputer: card));
+      if (!passwordSet) {
+        await tapText(tester, w('skip'));
+        await tapText(tester, w('skip.confirm'));
+      }
+      await tapText(tester, w('list.next'));
+    }
 
-    testWidgets("1.9.2: the last screen carries this computer's card", (tester) async {
-      await tester.pumpWidget(host(flow(
-          ready: true, passwordSet: true, startStep: 2, thisComputer: const Text('THE CARD'))));
-      expect(find.text('THE CARD'), findsNothing);
-      await tapText(tester, setupCopy['done']!);
-      await tester.pump();
+    testWidgets("this computer's card, three steps, and the download link", (tester) async {
+      final mine = Fake.allOn();
+      await there(tester, mine, card: const Text('THE CARD'));
       expect(find.text('THE CARD'), findsOneWidget);
-    });
-
-    testWidgets('after the last step: Ready, the name it shows up as, and the download link', (tester) async {
-      var done = 0;
-      final copied = <String>[];
-      await tester.pumpWidget(host(flow(
-          ready: true, passwordSet: true, onDone: () => done++, copyText: (t) async => copied.add(t),
-          canSeeScreen: () => true, canControl: () => true)));
-      await tester.pump();
-      await tester.enterText(find.byKey(SetupFlow.nameKey), 'Tori Laptop');
-      await tapText(tester, setupCopy['next']!);
-      await tester.pumpAndSettle();
-      await tapText(tester, setupCopy['next']!);
-      await tester.pump();
-      await tapText(tester, setupCopy['done']!);
-      await tester.pump();
-      expect(done, 0, reason: 'Finish on the password screen leads to Ready, not straight out');
-      expect(find.text(setupCopy['ready.title']!), findsOneWidget);
-      expect(find.text(setupCopy['ready.ok']!), findsOneWidget);
+      expect(find.text(AccessWords.ready), findsNothing, reason: 'the card says Ready itself');
       expect(find.text('2. Click “Tori Laptop” in the list. Not there? Type the Machine ID.'), findsOneWidget);
-      expect(find.text(setupCopy['ready.3']!), findsOneWidget);
-      await tapText(tester, setupCopy['ready.copy']!);
-      await tester.pump();
-      expect(copied, [kSetupDownloadUrl]);
-      expect(find.text(setupCopy['ready.copied']!), findsOneWidget);
-      await tapText(tester, setupCopy['ready.done']!);
-      expect(done, 1);
+      expect(find.text(w('ready.3')), findsOneWidget);
+      await tapText(tester, w('ready.copy'));
+      expect(mine.copied, [kSetupDownloadUrl]);
+      expect(find.text(w('ready.copied')), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('Ready is the same green line as Settings, or what is missing and its Fix', (tester) async {
-      var granted = false;
-      final checks = [
-        AccessCheck(label: 'Screen Recording', why: '', read: () async => granted, fix: () async => granted = true),
-      ];
-      await tester.pumpWidget(host(flow(ready: true, passwordSet: true, startStep: 2, readyChecks: checks)));
-      await tapText(tester, setupCopy['done']!);
-      await tester.pump();
-      await tester.pump();
-      expect(find.text(AccessWords.notReady('Screen Recording')), findsOneWidget);
-      await tester.tap(find.text(AccessWords.fix));
-      await tester.pump();
-      await tester.pump();
-      expect(find.text(AccessWords.ready), findsOneWidget);
+    testWidgets('no password: someone here clicks Allow', (tester) async {
+      await there(tester, Fake.allOn(), passwordSet: false);
+      expect(find.text(w('ready.3.none')), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('Ready offers the way out only while something is missing', (tester) async {
-      var granted = false;
-      final checks = [AccessCheck(label: 'Screen Recording', why: '', read: () async => granted, fix: () async {})];
-      await tester.pumpWidget(host(flow(
-          ready: true, passwordSet: true, startStep: 2, readyChecks: checks, clearSwitches: () async => true)));
-      await tapText(tester, setupCopy['done']!);
-      await tester.pump();
-      await tester.pump();
-      expect(find.text(AccessWords.stuckTitle), findsOneWidget);
-      granted = true;
+    testWidgets('something that went off since shows here with its Fix', (tester) async {
+      final mine = Fake.allOn();
+      await there(tester, mine, card: const Text('THE CARD'));
+      mine.screen = false;
       await tester.pump(const Duration(seconds: 2));
       await tester.pump();
-      expect(find.text(AccessWords.stuckTitle), findsNothing);
-      expect(find.text(AccessWords.ready), findsOneWidget);
+      expect(find.text(AccessWords.notReady(AccessWords.screen)), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
     });
 
     test('the download link is the one place the other computer gets the app', () {

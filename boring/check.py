@@ -862,9 +862,12 @@ def setup_checks(c):
         (kit, "UnattendedPasswordPanel("),
         (kit, "?Privacy_ListenEvent'"),  # t21: the third switch
         (home, "canMonitorInput: () => bind.mainIsCanInputMonitoring(prompt: false),"),
-        (home, "thisComputer: passwordOnly ? null : boringThisComputer(showHelp: false),"),  # 1.9.2
+        (home, "thisComputer: boringThisComputer(showHelp: false),"),  # 1.9.2
         (home, "readyChecks: boringAccessChecks(),"),
         (kit, "const kSetupDownloadUrl = "),
+        # 1.9.2: the background service is a step of its own, before the switches and the password.
+        (kit, "enum SetupStep { name, service, reach, screen, control, input, password }"),
+        (kit, "if ([AccessWords.on, AccessWords.running, AccessWords.listening].contains(c.label)) c"),
     ]
     missing = [n for text, n in hooks if n not in text]
     c.fact("Setup wired: first launch, Settings, this Mac's name, System Settings panes (v1.7 t06)",
@@ -1741,7 +1744,7 @@ def home_checks(c):
 
     # Ticket 12 follow-ups: Windows Setup names the computer by its Windows name (scutil is Mac only),
     # and the reach check counts the installer's rule only when it is for this exe.
-    page = fn_body(c.read(rebrand.HOME), "Widget boringSetupPage({required VoidCallback onDone, bool passwordOnly = false}) {") or ""
+    page = fn_body(c.read(rebrand.HOME), "Widget boringSetupPage({required VoidCallback onDone}) {") or ""
     named = "            : isWindows // v1.7 review: Windows' own computer name; scutil is Mac only\n" \
             "                ? Future.value(windowsComputerName(Platform.environment, Platform.localHostname))\n" \
             "            : Process.run('scutil', ['--get', 'ComputerName'])"
@@ -2860,11 +2863,11 @@ def first_launch_checks(c):
     make = fn_body(panel, "  Future<void> _make() async {") or ""
     save = fn_body(panel, "  Future<void> _save() async {") or ""
     why = []
-    if "_boringPasswordSetup" in home or "passwordOnly: true" in home:
+    if "_boringPasswordSetup" in home or "passwordOnly" in home:
         why.append("Home still opens Setup's password step alone (1.8.0 ticket 09)")
     if not (dart_opt and opt and dart_opt.group(1) == opt.group(1)):
         why.append("the Dart marker isn't the service's")
-    if "generatePassword: () => bind.mainGeneratePermanentPassword()," not in home or "passwordOnly: passwordOnly," not in home:
+    if "generatePassword: () => bind.mainGeneratePermanentPassword()," not in home or "generate: () async {\n            final pass = await widget.generatePassword();" not in setup:
         why.append("Setup doesn't run the generator")
     if not 0 <= make.find("final pass = await widget.generate();") < make.find("_step = _Step.shown;") \
             or "if (pass.isEmpty) {" not in make:

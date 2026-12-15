@@ -492,6 +492,7 @@ class _AccessStatusState extends State<AccessStatus> with WidgetsBindingObserver
         const SizedBox(height: Kit.s3),
         SwitchesStuck(clear: stuck, onCleared: read),
       ],
+      if (widget.onlyMissing) const SizedBox(height: Kit.s4),
     ]);
   }
 }

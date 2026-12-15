@@ -12,7 +12,8 @@ import 'simple_settings.dart' show kDownloadUrl;
 /// Local option set to 'Y' once Setup finishes (or is skipped through to the end).
 const kSetupDoneOption = 'boring-setup-done';
 
-/// Local option holding the screen Setup was on, so a "Quit & Reopen" from macOS comes back to it.
+/// Local option that isn't empty while Setup is open (the step it's on), so a "Quit & Reopen" from macOS
+/// comes back to it. Which steps are done is read from the computer itself, never from here.
 const kSetupStepOption = 'boring-setup-step';
 
 /// System Settings panes Setup and Settings' Access rows open (macOS 13+ resolves these old-style
@@ -67,77 +68,76 @@ const kSetupDownloadUrl = kDownloadUrl;
 /// First launch only: Setup shows until it has been finished once.
 bool setupNeeded(String doneOption) => doneOption != 'Y';
 
-/// The screen to open on: the saved one if it is a real screen, else the first.
-int setupStartStep(String saved, int screens) {
-  final i = int.tryParse(saved) ?? 0;
-  return i >= 0 && i < screens ? i : 0;
-}
-
 /// Every word a buyer reads in Setup, in one place, for review (ticket 15, humanizer).
 /// Quoted names (“Boring Remote”, “Quit & Reopen”) are exactly what macOS shows; on Windows,
 /// “Yes” and “Allow access” are exactly what Windows shows. A `key@windows` entry replaces
 /// `key` on Windows (v1.7 ticket 12).
 const setupCopy = <String, String>{
-  'step': 'Step {n} of {total}',
-  'next': 'Continue',
+  'list.title': 'Set up this Mac',
+  'list.title@windows': 'Set up this computer',
+  'list.body': 'Go top to bottom. Each step checks itself off.',
+  'list.count': '{n} of {total} done',
+  'list.loading': 'Checking what is already done…',
+  'list.done': 'All done here. One thing left: your other computer.',
+  'list.skipped': 'You skipped a step. You can do it now, or later in Settings.',
+  'list.next': 'Next: your other computer',
+  'list.only': 'Only connecting to other computers from here? Skip Setup',
   'skip': 'Skip for now',
   'skip.confirm': 'Skip anyway',
   'skip.back': 'Go back',
-  // Screen 1
-  'name.title': 'Name this Mac',
-  'name.body': "Let's get this Mac ready. It takes about a minute. First, pick the name your other computers will see.",
-  'name.body@windows':
-      "Let's get this computer ready. It takes about a minute. First, pick the name your other computers will see.",
+  'skipped': 'Skipped',
+  'redo': 'Do it now',
+  'change': 'Change',
+  // Name
+  'name': 'Name this Mac',
+  'name@windows': 'Name this computer',
+  'name.body': 'Your other computers will see this name.',
   'name.hint': 'For example: Edit Bay 2',
+  'name.button': 'Use this name',
   'name.blank': 'Type a name first.',
-  'name.title@windows': 'Name this computer',
-  // Screen 2 (Mac)
-  'allow.title': 'Let Boring Remote see and control this Mac',
+  // The background service (1.9.2: its own step; it used to show up only as "Not ready" at the end)
+  'service': 'Let your other computers in',
+  'service.body': 'This keeps Boring Remote running in the background, even after a restart.',
+  'service.button': 'Turn it on',
+  'service.busy': 'Turning it on…',
+  'service.note': "Your Mac asks for your password. That's normal.",
+  'service.note@windows': 'Windows may ask “Do you want to allow this app to make changes to your device?” Click “Yes”.',
+  'service.failed': "That didn't work. Click Turn it on again, and type your Mac's password when it asks.",
+  'service.failed@windows': "That didn't work. Click Turn it on again, then click “Yes” when Windows asks.",
+  'service.skip.why': "If you skip, other computers can't get into this one. You can still connect to them from here.",
+  // The Mac switches
   'allow.body': 'Click the button. System Settings opens. Turn on the switch next to “Boring Remote”.',
-  'allow.progress': 'Switch {n} of {total}',
   'allow.picture': 'It looks like this:',
-  'allow.screen': 'Let Boring Remote see this screen',
-  'allow.screen.button': 'Open Screen Recording',
-  'allow.control': 'Let Boring Remote use the mouse and keyboard',
-  'allow.control.button': 'Open Accessibility',
-  'allow.on': 'On',
+  'screen': 'Let Boring Remote see this screen',
+  'screen.button': 'Open Screen Recording',
+  'control': 'Let Boring Remote use the mouse and keyboard',
+  'control.button': 'Open Accessibility',
+  'input': 'Let keyboard shortcuts reach this Mac',
+  'input.button': 'Open Input Monitoring',
   'allow.box': 'If a box pops up first, click “Open System Settings”.',
   'allow.password': "Your Mac may ask for your password or fingerprint. That's normal.",
-  'allow.quit': 'If your Mac asks to quit Boring Remote, click “Quit & Reopen”. Setup comes back to this screen.',
+  'allow.quit': 'If your Mac asks to quit Boring Remote, click “Quit & Reopen”. Setup comes back to this step.',
   'allow.missing': 'No “Boring Remote” in the list? Click the + under the list, then pick Boring Remote in Applications.',
-  'allow.waiting': "Waiting for that switch. This moves on by itself once it's on.",
-  'allow.all': 'All the switches are on.',
+  'allow.waiting': "Waiting for that switch. This checks itself off once it's on.",
   'allow.skip.why': "If you skip, people who connect won't see this Mac's screen or be able to click anything. "
       'You can finish this later in Settings.',
-  // Screen 2 (Windows, ticket 12)
-  'reach.title': 'Let your other computers reach this one',
+  // Windows: the app rule (ticket 12)
+  'reach': 'Let computers on this network reach Boring Remote',
   'reach.body': 'Windows keeps other computers out of Boring Remote until you say yes. Click Allow.',
-  'reach.row': 'Let computers on this network reach Boring Remote',
   'reach.button': 'Allow',
   'reach.yes': 'Windows asks “Do you want to allow this app to make changes to your device?” Click “Yes”.',
   'reach.box': 'If Windows shows a box about Boring Remote, tick every box in it and click “Allow access”.',
-  'reach.seen': "You'll see a green check once it's allowed.",
   'reach.failed': "That didn't work. Click Allow again, then click “Yes” when Windows asks.",
   'reach.skip.why': "If you skip, your other computers may not be able to reach this one. "
       'You can finish this later in Settings.',
-  // Screen 3 (1.8.1: type your own or Boring Remote makes one, kit/password.dart)
-  'password.title': 'Set a password for when no one is here',
+  // Password (1.8.1: type your own or Boring Remote makes one, kit/password.dart)
+  'password': 'Set a password',
   'password.body': 'Your other computers use it to get in when no one is at this one.',
-  // The password step alone (1.8.0 ticket 09; nothing opens it in 1.8.1)
-  'later.title': 'Set a password',
-  'later.body': 'Your other computers can reach this one from anywhere by its Machine ID. With a password, '
-      'they get in when no one is here. Without one, someone here clicks Allow each time.',
-  'later': 'Later',
-  'later.why': 'Until you set one, someone has to be at this computer to click Allow each time.',
   'password.skip.why': 'If you skip, someone has to be at this Mac to click Allow every time. '
       'You can set it later in Settings.',
   'password.skip.why@windows': 'If you skip, someone has to be at this computer to click Allow every time. '
       'You can set it later in Settings.',
-  'done': 'Finish',
-  // Screen 2 (Mac), third switch (ticket 21)
-  'allow.input': 'Let keyboard shortcuts reach this Mac',
-  'allow.input.button': 'Open Input Monitoring',
-  // After the last step (ticket 21)
+  // After the list (ticket 21)
   'ready.title': 'Now your other computer',
   'ready.ok': 'Ready.',
   'ready.1': '1. On your other computer, open Boring Remote.',
@@ -150,50 +150,33 @@ const setupCopy = <String, String>{
   'ready.done': 'Done',
 };
 
-/// Which machine Setup runs on. Screen 2 depends on it: Mac asks for screen and control
-/// (System Settings); Windows asks to let other computers reach it (ticket 12).
+/// Which computer Setup runs on: a Mac has switches in System Settings, Windows has one app rule (ticket 12).
 enum SetupPlatform { mac, windows }
 
-enum _Screen { name, allow, reach, password }
+/// The steps, in the order they're done. The service comes before the Mac's switches and the password:
+/// it's what serves a session and keeps the password.
+enum SetupStep { name, service, reach, screen, control, input, password }
 
-List<_Screen> _screensFor(SetupPlatform p, {bool passwordOnly = false}) => [
-      if (!passwordOnly) ...[
-        _Screen.name,
-        if (p == SetupPlatform.mac) _Screen.allow,
-        if (p == SetupPlatform.windows) _Screen.reach,
-      ],
-      _Screen.password,
-    ];
-
-/// One switch in System Settings, and what Setup says about it.
-class _MacSwitch {
-  final String name, what, button, pane;
-  final bool on;
-
-  /// macOS shows “Quit & Reopen” after this one.
-  final bool asksToQuit;
-  const _MacSwitch(
-      {required this.name, required this.what, required this.button, required this.pane, required this.on, this.asksToQuit = false});
-}
-
-/// Setup (v1.7): first launch walks three screens, one thing to do on each.
+/// Setup (1.9.2): one list, top to bottom. The first step that isn't done is open; the rest are one line
+/// each. A step is checked off from what the computer says now, so one that's already on starts checked,
+/// and macOS's "Quit & Reopen" comes back to the same place. Then one page about the other computer.
 /// Bridge-free; the home page passes data and callbacks.
 class SetupFlow extends StatefulWidget {
   static const nameKey = Key('setup-name');
-
-  /// Screens Setup shows on [platform]; [startStep] and [onStep] count in these.
-  static int screenCount(SetupPlatform platform) => _screensFor(platform).length;
+  static Key stepKey(SetupStep s) => Key('setup-step-${s.name}');
 
   final SetupPlatform platform;
 
-  /// The computer's own name, or the name already chosen when Setup is opened again.
+  /// The computer's own name, or the name already chosen ([nameSet]).
   final Future<String> computerName;
+  final bool nameSet;
   final Future<void> Function(String name) onName;
 
-  /// Polled while screen 2 shows; a check turns green as soon as one reads true.
+  /// The Mac's switches, read again every [pollEvery].
   final bool Function() canSeeScreen;
   final bool Function() canControl;
-  /// The third Mac switch (Input Monitoring); null leaves it off screen 2.
+
+  /// The third switch (Input Monitoring); null leaves it off the list.
   final bool Function()? canMonitorInput;
   final void Function(String url) openPane;
   final Duration pollEvery;
@@ -206,10 +189,7 @@ class SetupFlow extends StatefulWidget {
   /// Null hides it.
   final Future<bool> Function()? clearSwitches;
 
-  /// How long the last green check stays up before Setup moves on by itself.
-  final Duration moveOnAfter;
-
-  /// Windows: polled while screen 2 shows (the rule is there); [allowReach] asks Windows to add it.
+  /// Windows: the installer's rule is there; [allowReach] asks Windows to add it.
   final Future<bool> Function() canBeReached;
   final Future<void> Function() allowReach;
 
@@ -222,20 +202,15 @@ class SetupFlow extends StatefulWidget {
   /// Sets a typed Unattended Password: '' once the service took it, else what to tell the person.
   final Future<String> Function(String password) setPassword;
 
-  /// The password step alone, with Later (1.8.0 ticket 09; nothing opens it in 1.8.1, where every
-  /// computer is on the Hosted servers from first launch).
-  final bool passwordOnly;
-
-  final int startStep;
+  /// The step it's on, each time that changes.
   final void Function(int step) onStep;
   final VoidCallback onDone;
 
-  /// A last screen after the numbered steps: the green Ready line (from [readyChecks], the same
-  /// checks as Settings' Access), the name the other computer sees, and the download link.
-  final bool ready;
+  /// The same checks as Settings' Access. The ones about the background service are the [SetupStep.service]
+  /// step (none of them: no such step); the last page shows whatever is still missing.
   final List<AccessCheck> readyChecks;
 
-  /// 1.9.2: this computer's Machine ID and password on the last screen (this_computer.dart).
+  /// 1.9.2: this computer's Machine ID and password on the last page (this_computer.dart).
   final Widget? thisComputer;
   final Future<void> Function(String text) copyText;
 
@@ -243,6 +218,7 @@ class SetupFlow extends StatefulWidget {
     super.key,
     this.platform = SetupPlatform.mac,
     required this.computerName,
+    this.nameSet = false,
     required this.onName,
     required this.canSeeScreen,
     required this.canControl,
@@ -253,15 +229,11 @@ class SetupFlow extends StatefulWidget {
     required this.passwordSet,
     required this.generatePassword,
     required this.setPassword,
-    this.passwordOnly = false,
-    this.startStep = 0,
     required this.onStep,
     required this.onDone,
     this.canMonitorInput,
     this.switchesNow,
     this.clearSwitches,
-    this.moveOnAfter = const Duration(milliseconds: 1200),
-    this.ready = true,
     this.readyChecks = const [],
     this.thisComputer,
     this.copyText = _clipboard,
@@ -274,471 +246,448 @@ class SetupFlow extends StatefulWidget {
 }
 
 class _SetupFlowState extends State<SetupFlow> {
-  late final _screens = _screensFor(widget.platform, passwordOnly: widget.passwordOnly);
-  late int _step = widget.startStep.clamp(0, _screens.length - 1);
-  final _name = TextEditingController();
-  String? _error;
-  bool _confirmSkip = false;
-  bool _seeScreen = false, _control = false, _input = false;
-  String? _opened; // the pane the person clicked through to, for "Waiting for that switch"
-  bool _sawMissing = false, _reading = false;
-  Timer? _moveOn;
-  bool _ready = false, _copied = false;
-  bool _reached = false, _reachFailed = false;
-  Timer? _poll;
+  late final List<AccessCheck> _service = [
+    for (final c in widget.readyChecks)
+      if ([AccessWords.on, AccessWords.running, AccessWords.listening].contains(c.label)) c
+  ];
+  late final List<SetupStep> _steps = [
+    SetupStep.name,
+    if (_service.isNotEmpty) SetupStep.service,
+    if (widget.platform == SetupPlatform.windows) SetupStep.reach,
+    if (widget.platform == SetupPlatform.mac) ...[
+      SetupStep.screen,
+      SetupStep.control,
+      if (widget.canMonitorInput != null) SetupStep.input,
+    ],
+    SetupStep.password,
+  ];
 
-  _Screen get _screen => _screens[_step];
+  /// Checked off for good this time round. The service and the rule stay checked once seen on: turning a
+  /// switch on restarts the service, and a step that un-checks itself for a second would be noise.
+  late final Set<SetupStep> _done = {
+    if (widget.nameSet) SetupStep.name,
+    if (widget.passwordSet) SetupStep.password,
+  };
+
+  /// The Mac's switches on right now: these do un-check if one goes off.
+  Set<SetupStep> _on = {};
+  final Set<SetupStep> _skipped = {};
+  final _name = TextEditingController();
+  final _open = GlobalKey(); // the open step, to scroll to
+  SetupStep? _clicked; // its button was clicked: what to do if it isn't working shows from then on
+  SetupStep? _skipping, _was;
+  bool _loaded = false, _reading = false, _busy = false, _failed = false;
+  bool _blank = false, _made = false, _ready = false, _copied = false;
+  Timer? _poll;
 
   String _copy(String key) =>
       (widget.platform == SetupPlatform.windows ? setupCopy['$key@windows'] : null) ?? setupCopy[key]!;
+
+  bool _isDone(SetupStep s) => _done.contains(s) || _on.contains(s);
+
+  /// The first step still to do; null once there is none, or before the first read.
+  SetupStep? get _now =>
+      !_loaded ? null : _steps.where((s) => !_isDone(s) && !_skipped.contains(s)).firstOrNull;
 
   @override
   void initState() {
     super.initState();
     widget.computerName.then((n) {
-      if (mounted && _name.text.isEmpty) _name.text = n;
+      if (mounted && _name.text.isEmpty) setState(() => _name.text = n);
     });
-    _enter();
+    _read();
+    _poll = Timer.periodic(widget.pollEvery, (_) => _read());
   }
 
   @override
   void dispose() {
     _poll?.cancel();
-    _moveOn?.cancel();
     _name.dispose();
     super.dispose();
   }
 
-  void _enter() {
-    _poll?.cancel();
-    _moveOn?.cancel();
-    _moveOn = null;
-    if (_screen == _Screen.allow) {
-      _read();
-      _afterRead();
-      _poll = Timer.periodic(widget.pollEvery, (_) => _tick());
+  Set<SetupStep> _window() => {
+        if (widget.canSeeScreen()) SetupStep.screen,
+        if (widget.canControl()) SetupStep.control,
+        if (widget.canMonitorInput?.call() ?? false) SetupStep.input,
+      };
+
+  Future<bool> _serviceUp() async {
+    for (final c in _service) {
+      if (!await c.read().catchError((_) => false)) return false;
     }
-    if (_screen == _Screen.reach) {
-      _readReach();
-      _poll = Timer.periodic(widget.pollEvery, (_) => _readReach());
-    }
+    return true;
   }
-
-  Future<bool> _readReach() async {
-    final on = await widget.canBeReached();
-    if (mounted && _screen == _Screen.reach) {
-      setState(() {
-        _reached = on;
-        if (on) _reachFailed = false;
-      });
-    }
-    return on;
-  }
-
-  Future<void> _allowReach() async {
-    await widget.allowReach();
-    final on = await _readReach();
-    if (mounted && !on) setState(() => _reachFailed = true);
-  }
-
-  void _read() {
-    _seeScreen = widget.canSeeScreen();
-    _control = widget.canControl();
-    _input = widget.canMonitorInput?.call() ?? true;
-  }
-
-  bool get _allOn => _seeScreen && _control && _input;
 
   /// Reads only. Nothing here opens a pane or raises a window: the person may be in the middle of
-  /// System Settings, so the next switch waits for them to click.
-  Future<void> _tick() async {
-    if (widget.switchesNow == null) {
-      setState(_read);
-      _afterRead();
-      return;
-    }
+  /// System Settings, so the next step waits for them to click.
+  Future<void> _read() async {
     if (_reading) return;
     _reading = true;
-    MacAccess? a;
-    try {
-      a = await widget.switchesNow!();
-    } catch (_) {}
+    var on = <SetupStep>{};
+    if (widget.platform == SetupPlatform.mac) {
+      final a = await widget.switchesNow?.call().catchError((_) => null);
+      on = a == null
+          ? _window()
+          : {
+              if (a.screen) SetupStep.screen,
+              if (a.control) SetupStep.control,
+              if (a.input) SetupStep.input,
+            };
+    }
+    final service = _steps.contains(SetupStep.service) && !_isDone(SetupStep.service) && await _serviceUp();
+    final reach = _steps.contains(SetupStep.reach) &&
+        !_isDone(SetupStep.reach) &&
+        await widget.canBeReached().catchError((_) => false);
     _reading = false;
-    if (!mounted || _screen != _Screen.allow) return;
+    if (!mounted) return;
     setState(() {
-      if (a == null) {
-        _read();
-      } else {
-        _seeScreen = a.screen;
-        _control = a.control;
-        _input = widget.canMonitorInput == null || a.input;
+      _loaded = true;
+      _on = on;
+      if (service) _done.add(SetupStep.service);
+      if (reach) _done.add(SetupStep.reach);
+    });
+    _moved();
+  }
+
+  /// After anything that can check a step off: tells the page, and scrolls to the step now open.
+  void _moved() {
+    final now = _now;
+    if (!_loaded || now == _was) return;
+    setState(() {
+      _was = now;
+      _failed = _blank = false;
+      _skipping = null;
+    });
+    if (now != null) widget.onStep(_steps.indexOf(now));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final c = _open.currentContext;
+      if (c != null && c.mounted) {
+        Scrollable.ensureVisible(c, alignment: 0.3, duration: const Duration(milliseconds: 200));
       }
     });
-    _afterRead();
   }
 
-  /// Moves on by itself, but only after a switch went on while this screen was up. Opened with
-  /// everything already on, it shows that and waits for Continue.
-  void _afterRead() {
-    if (!_allOn) {
-      _sawMissing = true;
-      _moveOn?.cancel();
-      _moveOn = null;
-    } else if (_sawMissing && _moveOn == null) {
-      _moveOn = Timer(widget.moveOnAfter, () {
-        _moveOn = null;
-        if (mounted && _allOn && _screen == _Screen.allow) _advance();
-      });
-    }
-  }
-
-  void _openSwitch(_MacSwitch s) {
-    setState(() => _opened = s.pane);
-    widget.openPane(s.pane);
-  }
-
-  void _cleared() {
-    setState(() {
-      _seeScreen = _control = false;
-      _input = widget.canMonitorInput == null;
-      _opened = kScreenRecordingPane; // the clear already opened the first pane
-    });
-    _afterRead();
-    _tick();
-  }
-
-  void _advance() {
-    _moveOn?.cancel();
-    _moveOn = null;
-    if (_step == _screens.length - 1) {
-      _poll?.cancel();
-      if (widget.ready && !widget.passwordOnly && !_ready) {
-        setState(() => _ready = true);
-        return;
-      }
-      widget.onDone();
-      return;
-    }
-    setState(() {
-      _step++;
-      _error = null;
-      _confirmSkip = false;
-    });
-    widget.onStep(_step);
-    _enter();
+  void _check(SetupStep s) {
+    setState(() => _done.add(s));
+    _moved();
   }
 
   Future<void> _saveName() async {
     final n = _name.text.trim();
-    if (n.isEmpty) {
-      setState(() => _error = _copy('name.blank'));
-      return;
-    }
+    if (n.isEmpty) return setState(() => _blank = true);
     await widget.onName(n);
-    if (mounted) _advance();
+    if (mounted) _check(SetupStep.name);
+  }
+
+  /// Runs the one thing this step's button does, then looks at once whether it worked.
+  Future<void> _do(SetupStep s, Future<void> Function() act, Future<bool> Function() worked) async {
+    setState(() {
+      _clicked = s;
+      _busy = true;
+      _failed = false;
+    });
+    await act().catchError((_) {});
+    final ok = await worked().catchError((_) => false);
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _failed = !ok;
+    });
+    if (ok) _check(s);
+  }
+
+  Future<void> _startService() async {
+    for (final c in _service) {
+      if (!await c.read().catchError((_) => false)) return c.fix();
+    }
+  }
+
+  void _openPane(SetupStep s, String pane) {
+    setState(() => _clicked = s);
+    widget.openPane(pane);
+  }
+
+  void _cleared() {
+    setState(() {
+      _on = {};
+      _skipped.removeAll([SetupStep.screen, SetupStep.control, SetupStep.input]);
+      _clicked = SetupStep.screen; // the clear already opened the first pane
+    });
+    _moved();
+    _read();
   }
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    if (_ready) return _page(t, _copy('ready.title'), _readyScreen(t));
-    final (title, body) = switch (_screen) {
-      _Screen.name => (_copy('name.title'), _nameScreen(t)),
-      _Screen.allow => (_copy('allow.title'), _allowScreen(t)),
-      _Screen.reach => (_copy('reach.title'), _reachScreen(t)),
-      _Screen.password => (_copy(widget.passwordOnly ? 'later.title' : 'password.title'), _passwordScreen(t)),
-    };
-    return _page(t, title, body,
-        step: widget.passwordOnly
-            ? null
-            : _copy('step').replaceFirst('{n}', '${_step + 1}').replaceFirst('{total}', '${_screens.length}'));
+    return LayoutBuilder(
+        // Not a ListView: that builds only what's near, and Setup scrolls to steps that aren't yet.
+        builder: (context, box) => SingleChildScrollView(
+            padding: Kit.page(box.maxWidth),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch, children: _ready ? _readyPage(t) : _listPage(t))));
   }
 
-  Widget _page(TextTheme t, String title, Widget body, {String? step}) {
-    return LayoutBuilder(builder: (context, box) => ListView(
-      padding: Kit.page(box.maxWidth),
-      children: [
-        if (step != null) ...[Text(step, style: t.bodySmall), const SizedBox(height: Kit.s2)],
-        Text(title, style: t.headlineSmall),
-        const SizedBox(height: Kit.s5),
-        body,
-        if (_error != null) ...[
-          const SizedBox(height: Kit.s3),
-          Text(_error!, style: t.bodyMedium),
-        ],
-      ],
-    ));
-  }
-
-  Widget _primary(String label, VoidCallback? onPressed) => Align(
-        alignment: Alignment.centerLeft,
-        child: FilledButton(onPressed: onPressed, child: Text(label)),
-      );
-
-  /// Skip is a link; it only skips after the buyer has read what skipping costs.
-  Widget _skip(TextTheme t, String why, {String? label}) {
-    if (!_confirmSkip) {
-      return Align(
-        alignment: Alignment.centerLeft,
-        child: TextButton(
-          style: Kit.link,
-          onPressed: () => setState(() => _confirmSkip = true),
-          child: Text(label ?? _copy('skip'), style: Kit.linkText),
-        ),
-      );
-    }
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(why),
+  List<Widget> _listPage(TextTheme t) {
+    final now = _now;
+    final done = _steps.where(_isDone).length;
+    final over = _loaded && now == null;
+    return [
+      Text(_copy('list.title'), style: t.headlineSmall),
       const SizedBox(height: Kit.s2),
-      Row(children: [
-        OutlinedButton(onPressed: _advance, child: Text(_copy('skip.confirm'))),
-        const SizedBox(width: Kit.s2),
-        TextButton(
-          onPressed: () => setState(() => _confirmSkip = false),
-          child: Text(_copy('skip.back')),
-        ),
-      ]),
-    ]);
+      Text(_copy('list.body')),
+      const SizedBox(height: Kit.s1),
+      Text(
+          _loaded
+              ? _copy('list.count').replaceFirst('{n}', '$done').replaceFirst('{total}', '${_steps.length}')
+              : _copy('list.loading'),
+          style: t.bodySmall),
+      const SizedBox(height: Kit.s4),
+      for (final s in _steps) s == now ? _openStep(t, s) : _line(t, s),
+      const SizedBox(height: Kit.s5),
+      if (over) ...[
+        Text(_copy(done == _steps.length ? 'list.done' : 'list.skipped')),
+        const SizedBox(height: Kit.s4),
+        Align(
+            alignment: Alignment.centerLeft,
+            child: FilledButton(
+                onPressed: () {
+                  _poll?.cancel();
+                  setState(() => _ready = true);
+                },
+                child: Text(_copy('list.next')))),
+      ] else if (_loaded)
+        Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+                style: Kit.link,
+                onPressed: widget.onDone,
+                child: Text(_copy('list.only'), style: t.bodySmall?.merge(Kit.linkText)))),
+    ];
   }
 
-  /// The name this computer was given on screen 1 (or already had, when Setup opened later).
-  String get _shownAs => _name.text.trim();
+  /// A step's number, or its green check.
+  Widget _mark(TextTheme t, SetupStep s, {bool open = false}) {
+    if (_isDone(s)) return const Icon(Icons.check_circle, size: 28, color: Kit.ok, semanticLabel: 'Done');
+    return Container(
+      width: 26,
+      height: 26,
+      margin: const EdgeInsets.all(1),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: open ? Kit.paper : null,
+          border: Border.all(color: open ? Kit.paper : Kit.control)),
+      child: Text('${_steps.indexOf(s) + 1}',
+          style: t.bodySmall?.copyWith(color: open ? Kit.ink : Kit.muted, fontWeight: FontWeight.w600)),
+    );
+  }
 
-  Widget _readyScreen(TextTheme t) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (widget.readyChecks.isEmpty && widget.thisComputer == null)
-            Row(children: [
-              const Icon(Icons.check_circle, color: Kit.ok),
-              const SizedBox(width: Kit.s2),
-              Text(_copy('ready.ok')),
-            ])
-          else if (widget.readyChecks.isNotEmpty)
-            AccessStatus(
-                checks: widget.readyChecks,
-                clearSwitches: widget.clearSwitches,
-                onlyMissing: widget.thisComputer != null),
-          if (widget.readyChecks.isNotEmpty || widget.thisComputer == null) const SizedBox(height: Kit.s4),
-          if (widget.thisComputer != null) ...[widget.thisComputer!, const SizedBox(height: Kit.s4)],
-          for (final k in ['ready.1', 'ready.2', widget.passwordSet ? 'ready.3' : 'ready.3.none']) ...[
-            Text(_copy(k).replaceFirst('{name}', _shownAs)),
-            const SizedBox(height: Kit.s1),
+  /// A step that isn't the one to do now: one line.
+  Widget _line(TextTheme t, SetupStep s) {
+    final done = _isDone(s), skipped = !done && _skipped.contains(s);
+    final action = skipped
+        ? ('redo', () => setState(() => _skipped.remove(s)))
+        : s == SetupStep.name && done
+            ? ('change', () => setState(() => _done.remove(s)))
+            : null;
+    return SizedBox(
+      key: SetupFlow.stepKey(s),
+      height: 44,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: Kit.s4),
+        child: Row(children: [
+          _mark(t, s),
+          const SizedBox(width: Kit.s3),
+          Expanded(
+              child: Text(_copy(s.name),
+                  overflow: TextOverflow.ellipsis, style: done ? t.bodyMedium : t.bodyMedium?.copyWith(color: Kit.muted))),
+          if (s == SetupStep.name && done) ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 160),
+                child: Text(_name.text, overflow: TextOverflow.ellipsis, style: t.bodySmall)),
+          if (skipped) Text(_copy('skipped'), style: t.bodySmall),
+          if (action != null) ...[
+            const SizedBox(width: Kit.s2),
+            TextButton(
+                onPressed: () {
+                  action.$2();
+                  _moved();
+                },
+                child: Text(_copy(action.$1))),
           ],
-          const SizedBox(height: Kit.s4),
-          Text(_copy('ready.get'), style: t.bodySmall),
-          const SizedBox(height: Kit.s2),
-          Row(children: [
-            Flexible(child: SelectableText(kSetupDownloadUrl, style: t.bodyMedium)),
-            const SizedBox(width: Kit.s3),
-            OutlinedButton(
-              onPressed: () async {
-                await widget.copyText(kSetupDownloadUrl);
-                if (mounted) setState(() => _copied = true);
-              },
-              child: Text(_copy(_copied ? 'ready.copied' : 'ready.copy')),
-            ),
-          ]),
-          const SizedBox(height: Kit.s5),
-          _primary(_copy('ready.done'), widget.onDone),
-        ],
-      );
+        ]),
+      ),
+    );
+  }
 
-  Widget _nameScreen(TextTheme t) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(_copy('name.body')),
-          const SizedBox(height: Kit.s4),
-          TextField(
-            key: SetupFlow.nameKey,
-            controller: _name,
-            autofocus: true,
-            decoration: InputDecoration(hintText: _copy('name.hint')),
-            onSubmitted: (_) => _saveName(),
-          ),
-          const SizedBox(height: Kit.s5),
-          _primary(_copy('next'), _saveName),
-        ],
-      );
-
-  Widget _reachScreen(TextTheme t) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(_copy('reach.body')),
-          const SizedBox(height: Kit.s4),
-          _row(t, on: _reached, what: _copy('reach.row'), button: _copy('reach.button'), onPressed: _allowReach),
-          if (_reachFailed && !_reached) ...[
-            const SizedBox(height: Kit.s2),
-            Text(_copy('reach.failed')),
-          ],
-          const SizedBox(height: Kit.s3),
-          Text(_copy('reach.seen'), style: t.bodySmall),
-          const SizedBox(height: Kit.s2),
-          Text(_copy('reach.yes'), style: t.bodySmall),
-          const SizedBox(height: Kit.s2),
-          Text(_copy('reach.box'), style: t.bodySmall),
-          const SizedBox(height: Kit.s5),
-          _primary(_copy('next'), _reached ? _advance : null),
-          if (!_reached) ...[const SizedBox(height: Kit.s2), _skip(t, _copy('reach.skip.why'))],
-        ],
-      );
-
-  Widget _row(TextTheme t, {required bool on, required String what, required String button, required VoidCallback onPressed}) =>
-      Container(
+  /// The one step to do now.
+  Widget _openStep(TextTheme t, SetupStep s) => Container(
+        key: SetupFlow.stepKey(s),
+        margin: const EdgeInsets.symmetric(vertical: Kit.s2),
         padding: const EdgeInsets.all(Kit.s4),
         decoration: BoxDecoration(
           color: Kit.panel,
           borderRadius: BorderRadius.circular(Kit.radius),
-          border: Border.all(color: on ? Kit.ok : Kit.line),
+          border: Border.all(color: Kit.line),
         ),
-        child: Row(children: [
-          Icon(on ? Icons.check_circle : Icons.radio_button_unchecked,
-              color: on ? Kit.ok : Kit.muted, semanticLabel: on ? _copy('allow.on') : null),
+        child: Row(key: _open, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          _mark(t, s, open: true),
           const SizedBox(width: Kit.s3),
-          Expanded(child: Text(what)),
-          if (on)
-            Text(_copy('allow.on'), style: t.bodyMedium?.copyWith(color: Kit.ok))
-          else
-            OutlinedButton(onPressed: onPressed, child: Text(button)),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              SizedBox(height: 28, child: Align(alignment: Alignment.centerLeft, child: Text(_copy(s.name), style: t.titleMedium))),
+              const SizedBox(height: Kit.s1),
+              ...switch (s) {
+                SetupStep.name => _nameStep(t),
+                SetupStep.service => _askStep(t, s, () => _do(s, _startService, _serviceUp), ['service.note']),
+                SetupStep.reach => _askStep(t, s, () => _do(s, widget.allowReach, widget.canBeReached), ['reach.yes', 'reach.box']),
+                SetupStep.screen => _switchStep(t, s, kScreenRecordingPane, asksToQuit: true),
+                SetupStep.control => _switchStep(t, s, kAccessibilityPane),
+                SetupStep.input => _switchStep(t, s, kInputMonitoringPane, asksToQuit: true),
+                SetupStep.password => _passwordStep(t),
+              },
+            ]),
+          ),
         ]),
       );
 
-  List<_MacSwitch> get _switches => [
-        _MacSwitch(
-            name: AccessWords.screen,
-            what: _copy('allow.screen'),
-            button: _copy('allow.screen.button'),
-            pane: kScreenRecordingPane,
-            on: _seeScreen,
-            asksToQuit: true),
-        _MacSwitch(
-            name: AccessWords.control,
-            what: _copy('allow.control'),
-            button: _copy('allow.control.button'),
-            pane: kAccessibilityPane,
-            on: _control),
-        if (widget.canMonitorInput != null)
-          _MacSwitch(
-              name: AccessWords.input,
-              what: _copy('allow.input'),
-              button: _copy('allow.input.button'),
-              pane: kInputMonitoringPane,
-              on: _input,
-              asksToQuit: true),
+  List<Widget> _nameStep(TextTheme t) => [
+        Text(_copy('name.body')),
+        const SizedBox(height: Kit.s3),
+        TextField(
+          key: SetupFlow.nameKey,
+          controller: _name,
+          autofocus: true,
+          decoration: InputDecoration(hintText: _copy('name.hint')),
+          onSubmitted: (_) => _saveName(),
+        ),
+        if (_blank) ...[const SizedBox(height: Kit.s2), Text(_copy('name.blank'))],
+        const SizedBox(height: Kit.s3),
+        FilledButton(onPressed: _saveName, child: Text(_copy('name.button'))),
       ];
 
-  /// Where this switch sits among the rest: done, this one, still to come.
-  Widget _progress(TextTheme t, List<_MacSwitch> all, int at) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-              _copy('allow.progress').replaceFirst('{n}', '${at + 1}').replaceFirst('{total}', '${all.length}'),
-              style: t.bodySmall),
-          const SizedBox(height: Kit.s2),
-          Wrap(spacing: Kit.s4, runSpacing: Kit.s1, children: [
-            for (var i = 0; i < all.length; i++)
-              Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(
-                    all[i].on
-                        ? Icons.check_circle
-                        : i == at
-                            ? Icons.circle
-                            : Icons.circle_outlined,
-                    size: all[i].on ? 16 : 10,
-                    color: all[i].on
-                        ? Kit.ok
-                        : i == at
-                            ? Kit.paper
-                            : Kit.muted,
-                    semanticLabel: all[i].on ? _copy('allow.on') : null),
-                const SizedBox(width: Kit.s1),
-                Text(all[i].name, style: i == at ? t.bodySmall?.copyWith(color: Kit.paper) : t.bodySmall),
-              ]),
-          ]),
-        ],
-      );
+  /// One button, and the computer asks whether that's all right.
+  List<Widget> _askStep(TextTheme t, SetupStep s, VoidCallback go, List<String> notes) => [
+        Text(_copy('${s.name}.body')),
+        const SizedBox(height: Kit.s3),
+        FilledButton(
+            onPressed: _busy ? null : go,
+            child: Text(_copy(_busy && s == SetupStep.service ? 'service.busy' : '${s.name}.button'))),
+        for (final n in notes) ...[const SizedBox(height: Kit.s2), Text(_copy(n), style: t.bodySmall)],
+        if (_failed) ...[const SizedBox(height: Kit.s3), Text(_copy('${s.name}.failed'))],
+        ..._skip(t, s, '${s.name}.skip.why'),
+      ];
 
-  Widget _allowScreen(TextTheme t) {
-    final all = _switches;
-    final at = all.indexWhere((s) => !s.on);
+  List<Widget> _switchStep(TextTheme t, SetupStep s, String pane, {bool asksToQuit = false}) {
+    final clicked = _clicked == s;
     final clear = widget.clearSwitches;
-    if (at < 0) {
-      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          const Icon(Icons.check_circle, color: Kit.ok),
-          const SizedBox(width: Kit.s2),
-          Text(_copy('allow.all')),
-        ]),
-        const SizedBox(height: Kit.s5),
-        _primary(_copy('next'), _advance),
-        if (clear != null) ...[
-          const SizedBox(height: Kit.s6),
-          SwitchesStuck(key: const ValueKey('switches-stuck'), clear: clear, onCleared: _cleared),
-        ],
-      ]);
-    }
-    final s = all[at];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _progress(t, all, at),
-        const SizedBox(height: Kit.s5),
-        Text(s.what, style: t.titleMedium),
-        const SizedBox(height: Kit.s2),
-        Text(_copy('allow.body')),
-        const SizedBox(height: Kit.s4),
-        FilledButton(onPressed: () => _openSwitch(s), child: Text(s.button)),
-        if (_opened == s.pane) ...[
-          const SizedBox(height: Kit.s2),
-          Text(_copy('allow.waiting'), style: t.bodySmall),
-        ],
-        const SizedBox(height: Kit.s4),
+    return [
+      Text(_copy('allow.body')),
+      const SizedBox(height: Kit.s3),
+      FilledButton(onPressed: () => _openPane(s, pane), child: Text(_copy('${s.name}.button'))),
+      const SizedBox(height: Kit.s3),
+      if (clicked)
+        Text(_copy('allow.waiting'))
+      else ...[
         Text(_copy('allow.picture'), style: t.bodySmall),
         const SizedBox(height: Kit.s1),
         const _SwitchPicture(),
-        const SizedBox(height: Kit.s4),
-        Text(_copy('allow.box'), style: t.bodySmall),
-        const SizedBox(height: Kit.s2),
-        Text(_copy('allow.password'), style: t.bodySmall),
-        if (s.asksToQuit) ...[
-          const SizedBox(height: Kit.s2),
-          Text(_copy('allow.quit'), style: t.bodySmall),
-        ],
-        const SizedBox(height: Kit.s2),
-        Text(_copy('allow.missing'), style: t.bodySmall),
-        if (clear != null) ...[
-          const SizedBox(height: Kit.s5),
-          SwitchesStuck(key: const ValueKey('switches-stuck'), clear: clear, onCleared: _cleared),
-        ],
-        const SizedBox(height: Kit.s4),
-        _skip(t, _copy('allow.skip.why')),
       ],
-    );
+      for (final n in clicked
+          ? [if (asksToQuit) 'allow.quit', 'allow.missing']
+          : ['allow.box', 'allow.password', if (asksToQuit) 'allow.quit']) ...[
+        const SizedBox(height: Kit.s2),
+        Text(_copy(n), style: t.bodySmall),
+      ],
+      if (clicked && clear != null) ...[
+        const SizedBox(height: Kit.s4),
+        SwitchesStuck(key: const ValueKey('switches-stuck'), clear: clear, onCleared: _cleared),
+      ],
+      ..._skip(t, s, 'allow.skip.why'),
+    ];
   }
 
-  Widget _passwordScreen(TextTheme t) {
-    final isSet = widget.passwordSet;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(_copy(widget.passwordOnly ? 'later.body' : 'password.body')),
-        const SizedBox(height: Kit.s4),
+  List<Widget> _passwordStep(TextTheme t) => [
+        Text(_copy('password.body')),
+        const SizedBox(height: Kit.s3),
         UnattendedPasswordPanel(
-          passwordSet: widget.passwordSet,
-          generate: widget.generatePassword,
+          passwordSet: false,
+          generate: () async {
+            final pass = await widget.generatePassword();
+            if (mounted && pass.isNotEmpty) setState(() => _made = true);
+            return pass;
+          },
           setTyped: widget.setPassword,
           copyText: widget.copyText,
-          onSaved: _advance, // 1.9.2: one click less; a set password needs nothing more here
+          onSaved: () => _check(SetupStep.password),
         ),
+        if (!_made) ..._skip(t, SetupStep.password, 'password.skip.why'),
+      ];
+
+  /// Skip is a link; it only skips after the person has read what skipping costs.
+  List<Widget> _skip(TextTheme t, SetupStep s, String why) => [
+        const SizedBox(height: Kit.s2),
+        if (_skipping != s)
+          TextButton(
+              style: Kit.link,
+              onPressed: () => setState(() => _skipping = s),
+              child: Text(_copy('skip'), style: Kit.linkText))
+        else ...[
+          Text(_copy(why)),
+          const SizedBox(height: Kit.s2),
+          Row(children: [
+            OutlinedButton(
+                onPressed: () {
+                  setState(() => _skipped.add(s));
+                  _moved();
+                },
+                child: Text(_copy('skip.confirm'))),
+            const SizedBox(width: Kit.s2),
+            TextButton(onPressed: () => setState(() => _skipping = null), child: Text(_copy('skip.back'))),
+          ]),
+        ],
+      ];
+
+  List<Widget> _readyPage(TextTheme t) => [
+        Text(_copy('ready.title'), style: t.headlineSmall),
+        const SizedBox(height: Kit.s5),
+        if (widget.readyChecks.isEmpty && widget.thisComputer == null)
+          Row(children: [
+            const Icon(Icons.check_circle, color: Kit.ok),
+            const SizedBox(width: Kit.s2),
+            Text(_copy('ready.ok')),
+          ])
+        else if (widget.readyChecks.isNotEmpty)
+          AccessStatus(
+              checks: widget.readyChecks,
+              clearSwitches: widget.clearSwitches,
+              onlyMissing: widget.thisComputer != null),
+        if (widget.thisComputer == null) const SizedBox(height: Kit.s4),
+        if (widget.thisComputer != null) ...[widget.thisComputer!, const SizedBox(height: Kit.s4)],
+        for (final k in ['ready.1', 'ready.2', _isDone(SetupStep.password) ? 'ready.3' : 'ready.3.none']) ...[
+          Text(_copy(k).replaceFirst('{name}', _name.text.trim())),
+          const SizedBox(height: Kit.s1),
+        ],
         const SizedBox(height: Kit.s4),
-        if (isSet)
-          _primary(_copy('done'), _advance)
-        else if (widget.passwordOnly)
-          _skip(t, _copy('later.why'), label: _copy('later'))
-        else
-          _skip(t, _copy('password.skip.why')),
-      ],
-    );
-  }
+        Text(_copy('ready.get'), style: t.bodySmall),
+        const SizedBox(height: Kit.s2),
+        Row(children: [
+          Flexible(child: SelectableText(kSetupDownloadUrl, style: t.bodyMedium)),
+          const SizedBox(width: Kit.s3),
+          OutlinedButton(
+            onPressed: () async {
+              await widget.copyText(kSetupDownloadUrl);
+              if (mounted) setState(() => _copied = true);
+            },
+            child: Text(_copy(_copied ? 'ready.copied' : 'ready.copy')),
+          ),
+        ]),
+        const SizedBox(height: Kit.s5),
+        Align(
+            alignment: Alignment.centerLeft,
+            child: FilledButton(onPressed: widget.onDone, child: Text(_copy('ready.done')))),
+      ];
 }
 
 /// A picture of what to click in System Settings: the “Boring Remote” row with its switch on.

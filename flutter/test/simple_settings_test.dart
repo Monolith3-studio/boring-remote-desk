@@ -220,7 +220,7 @@ void main() {
     expect(find.text('Set up another computer'), findsOneWidget);
     expect(find.text('1. On the other computer, open theboringremote.com/download and download Boring Remote.'),
         findsOneWidget);
-    expect(find.text('2. Open it and follow the three setup steps.'), findsOneWidget);
+    expect(find.text('2. Open it and follow Setup, top to bottom.'), findsOneWidget);
     expect(find.text("3. You'll see it by name on this Mac's Home screen when both are on the same network."), findsOneWidget);
     await tester.ensureVisible(find.text('Download Boring Remote'));
     await tester.pump();

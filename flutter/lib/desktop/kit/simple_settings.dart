@@ -144,7 +144,7 @@ class _SimpleSettingsState extends State<SimpleSettings> {
         const SizedBox(height: Kit.s2),
         Text('1. On the other computer, open theboringremote.com/download and download Boring Remote.'),
         const SizedBox(height: Kit.s1),
-        const Text('2. Open it and follow the three setup steps.'),
+        const Text('2. Open it and follow Setup, top to bottom.'),
         const SizedBox(height: Kit.s1),
         Text("3. You'll see it by name on this ${KitWords.one}'s Home screen when both are on the same network."),
         const SizedBox(height: Kit.s3),

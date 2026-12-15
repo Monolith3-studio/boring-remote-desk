@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 
 import 'kit.dart';
 import 'lan_macs.dart';
-import 'this_computer.dart';
 
 export 'this_computer.dart' show machineIdGroups;
 
