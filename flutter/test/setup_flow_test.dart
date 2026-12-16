@@ -44,7 +44,7 @@ class Fake {
     Future<String> Function(String)? setPassword,
     Future<MacAccess?> Function()? switchesNow,
     Future<bool> Function()? clearSwitches,
-    Widget? thisComputer,
+    Widget Function()? thisComputer,
   }) =>
       SetupFlow(
         platform: platform,
@@ -188,6 +188,17 @@ void main() {
       expect(tester.getRect(find.byKey(UnattendedPasswordPanel.makeKey)).bottom, lessThanOrEqualTo(480));
     });
 
+    testWidgets('a step already on screen does not move the page, and the page fills a tall window', (tester) async {
+      tester.view.physicalSize = const Size(800, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      // Loose, as Home's own block gives it.
+      await tester.pumpWidget(host(Align(alignment: Alignment.topLeft, child: Fake().flow())));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.text(w('list.title'))).top, 32);
+      expect(tester.getSize(find.byType(SingleChildScrollView)), const Size(800, 900));
+    });
+
     testWidgets('only connecting from here: one click out', (tester) async {
       final mine = Fake();
       await open(tester, mine.flow());
@@ -202,7 +213,7 @@ void main() {
           Fake.allOn().flow(
               nameSet: true,
               passwordSet: true,
-              thisComputer: const Text('THE CARD'),
+              thisComputer: () => const Text('THE CARD'),
               switchesNow: () async {
                 looks++;
                 return const MacAccess(screen: true, control: true, input: true);
@@ -458,7 +469,7 @@ void main() {
   // v1.7 ticket 21: then the other computer.
   group('the other computer', () {
     Future<void> there(WidgetTester tester, Fake mine, {bool passwordSet = true, Widget? card}) async {
-      await open(tester, mine.flow(nameSet: true, passwordSet: passwordSet, computerName: Future.value('Tori Laptop'), thisComputer: card));
+      await open(tester, mine.flow(nameSet: true, passwordSet: passwordSet, computerName: Future.value('Tori Laptop'), thisComputer: card == null ? null : () => card));
       if (!passwordSet) {
         await tapText(tester, w('skip'));
         await tapText(tester, w('skip.confirm'));
@@ -482,6 +493,16 @@ void main() {
     testWidgets('no password: someone here clicks Allow', (tester) async {
       await there(tester, Fake.allOn(), passwordSet: false);
       expect(find.text(w('ready.3.none')), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('the card is made after the name is chosen', (tester) async {
+      final mine = Fake.allOn();
+      await open(tester, mine.flow(passwordSet: true, thisComputer: () => Text('CARD ${mine.names.last}')));
+      await tester.enterText(find.byKey(SetupFlow.nameKey), 'FOH');
+      await tapText(tester, w('name.button'));
+      await tapText(tester, w('list.next'));
+      expect(find.text('CARD FOH'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
 

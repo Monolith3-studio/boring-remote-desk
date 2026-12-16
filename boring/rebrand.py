@@ -2425,7 +2425,7 @@ T06_SETUP_PAGE = (
     "        generatePassword: () => bind.mainGeneratePermanentPassword(),\n"
     "        setPassword: (p) => bind.mainSetTypedPermanentPassword(password: p),\n"
     "        // v1.7 t21: the same checks as Settings' Access; 1.9.2: the background service is a step too.\n"
-    "        thisComputer: boringThisComputer(showHelp: false),\n"
+    "        thisComputer: () => boringThisComputer(showHelp: false),\n"
     "        readyChecks: boringAccessChecks(),\n"
     "        onStep: (i) => bind.mainSetLocalOption(key: kSetupStepOption, value: '$i'),\n"
     "        onDone: () async {\n"

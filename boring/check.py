@@ -862,7 +862,7 @@ def setup_checks(c):
         (kit, "UnattendedPasswordPanel("),
         (kit, "?Privacy_ListenEvent'"),  # t21: the third switch
         (home, "canMonitorInput: () => bind.mainIsCanInputMonitoring(prompt: false),"),
-        (home, "thisComputer: boringThisComputer(showHelp: false),"),  # 1.9.2
+        (home, "thisComputer: () => boringThisComputer(showHelp: false),"),  # 1.9.2
         (home, "readyChecks: boringAccessChecks(),"),
         (kit, "const kSetupDownloadUrl = "),
         # 1.9.2: the background service is a step of its own, before the switches and the password.

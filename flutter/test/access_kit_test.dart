@@ -429,4 +429,29 @@ void main() {
     expect(p, isNot(contains('KeepAlive')));
     expect(openAtLoginPath('/Users/x'), '/Users/x/Library/LaunchAgents/$kOpenAtLoginLabel.plist');
   });
+
+  // 1.9.2, seen in the real app.
+  AccessCheck no(String label) => AccessCheck(label: label, why: '', read: () async => false, fix: () async {});
+
+  testWidgets('clearing the switches is offered only when a switch is what is missing', (tester) async {
+    for (final (label, offered) in [(AccessWords.screen, true), (AccessWords.on, false), (AccessWords.listening, false)]) {
+      await tester.pumpWidget(MaterialApp(
+          theme: Kit.theme(),
+          home: Scaffold(body: AccessStatus(key: UniqueKey(), checks: [no(label)], clearSwitches: () async => true))));
+      await tester.pump();
+      expect(find.text(AccessWords.notReady(label)), findsOneWidget);
+      expect(find.text(AccessWords.stuckTitle), offered ? findsOneWidget : findsNothing, reason: label);
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets("Home leaves 'turned off' to the notice above it", (tester) async {
+    for (final (label, shows) in [(AccessWords.on, false), (AccessWords.running, true)]) {
+      await tester.pumpWidget(MaterialApp(
+          theme: Kit.theme(), home: Scaffold(body: AccessSummary(key: UniqueKey(), checks: [no(label)]))));
+      await tester.pump();
+      expect(find.text(AccessWords.notReady(label)), shows ? findsOneWidget : findsNothing);
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
 }

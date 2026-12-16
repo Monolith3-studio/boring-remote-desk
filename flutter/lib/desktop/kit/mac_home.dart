@@ -189,7 +189,8 @@ class _MacHomeState extends State<MacHome> {
     final here = filterLanMacs(widget.lan, q);
     final typedIp = isBareIp(q) && !widget.lan.any((m) => m.ip == q) ? q : null;
     // 1.9.2: the whole page scrolls, so a short window never cuts this computer's card off.
-    return LayoutBuilder(builder: (context, box) => SingleChildScrollView(
+    // It fills the window even when the list is short.
+    return LayoutBuilder(builder: (context, box) => SizedBox.expand(child: SingleChildScrollView(
       padding: Kit.page(box.maxWidth),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -263,7 +264,7 @@ class _MacHomeState extends State<MacHome> {
             ),
         ],
       ),
-    ));
+    )));
   }
 }
 

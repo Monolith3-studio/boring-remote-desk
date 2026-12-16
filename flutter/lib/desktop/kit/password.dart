@@ -29,7 +29,7 @@ const passwordCopy = <String, String>{
   'confirm.replace': 'Replace password',
   'confirm.cancel': 'Cancel',
   'shown.title': 'Your new password',
-  'shown.body': "Type this on your other computer to connect. You can see it again on the Home screen.",
+  'shown.body': "Type this on your other computer. You can see it again on Home.",
   'copy': 'Copy',
   'copied': 'Copied. You have a minute to paste it.',
   'saved.button': 'Got it',

@@ -211,8 +211,9 @@ class SetupFlow extends StatefulWidget {
   /// step (none of them: no such step); the last page shows whatever is still missing.
   final List<AccessCheck> readyChecks;
 
-  /// 1.9.2: this computer's Machine ID and password on the last page (this_computer.dart).
-  final Widget? thisComputer;
+  /// 1.9.2: this computer's Machine ID and password on the last page (this_computer.dart). Made when that
+  /// page opens, so it has the name chosen in step 1.
+  final Widget Function()? thisComputer;
   final Future<void> Function(String text) copyText;
 
   const SetupFlow({
@@ -280,6 +281,7 @@ class _SetupFlowState extends State<SetupFlow> {
   bool _loaded = false, _reading = false, _busy = false, _failed = false;
   bool _blank = false, _made = false, _ready = false, _copied = false;
   Timer? _poll;
+  Widget? _card;
 
   String _copy(String key) =>
       (widget.platform == SetupPlatform.windows ? setupCopy['$key@windows'] : null) ?? setupCopy[key]!;
@@ -364,7 +366,14 @@ class _SetupFlowState extends State<SetupFlow> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final c = _open.currentContext;
       if (c != null && c.mounted) {
-        Scrollable.ensureVisible(c, alignment: 0.3, duration: const Duration(milliseconds: 200));
+        // Only as far as it takes: a step already on screen doesn't move.
+        const slow = Duration(milliseconds: 200);
+        Scrollable.ensureVisible(c, duration: slow, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd)
+            .then((_) {
+          if (c.mounted) {
+            Scrollable.ensureVisible(c, duration: slow, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart);
+          }
+        });
       }
     });
   }
@@ -424,10 +433,11 @@ class _SetupFlowState extends State<SetupFlow> {
     final t = Theme.of(context).textTheme;
     return LayoutBuilder(
         // Not a ListView: that builds only what's near, and Setup scrolls to steps that aren't yet.
-        builder: (context, box) => SingleChildScrollView(
+        builder: (context, box) => SizedBox.expand(
+            child: SingleChildScrollView(
             padding: Kit.page(box.maxWidth),
             child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch, children: _ready ? _readyPage(t) : _listPage(t))));
+                crossAxisAlignment: CrossAxisAlignment.stretch, children: _ready ? _readyPage(t) : _listPage(t)))));
   }
 
   List<Widget> _listPage(TextTheme t) {
@@ -665,7 +675,7 @@ class _SetupFlowState extends State<SetupFlow> {
               clearSwitches: widget.clearSwitches,
               onlyMissing: widget.thisComputer != null),
         if (widget.thisComputer == null) const SizedBox(height: Kit.s4),
-        if (widget.thisComputer != null) ...[widget.thisComputer!, const SizedBox(height: Kit.s4)],
+        if (widget.thisComputer != null) ...[_card ??= widget.thisComputer!(), const SizedBox(height: Kit.s4)],
         for (final k in ['ready.1', 'ready.2', _isDone(SetupStep.password) ? 'ready.3' : 'ready.3.none']) ...[
           Text(_copy(k).replaceFirst('{name}', _name.text.trim())),
           const SizedBox(height: Kit.s1),
