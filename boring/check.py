@@ -1409,7 +1409,7 @@ def fastest_lan_checks(c):
     if "(t.lan != at && t.tailscale != at)" not in (fn_body(link, "pub fn pin_ok(") or "") or "t.addrs" in (fn_body(link, "pub fn pin_ok(") or ""):
         why.append("a listed address became a pin: a spoofed pong could lock a Target out")
     badge = c.read("flutter/lib/desktop/kit/session_toolbar.dart")
-    for word in ("'Local · wired'", "'Local · Wi-Fi'", "'LocalWired' => LinkState.localWired,", "'LocalWiFi' => LinkState.localWiFi,"):
+    for word in ("'Same network · wired'", "'Same network · Wi-Fi'", "'LocalWired' => LinkState.localWired,", "'LocalWiFi' => LinkState.localWiFi,"):
         if word not in badge:
             why.append(f"badge: {word}")
     c.fact(FASTEST_LAN, not why, "; ".join(why))

@@ -30,7 +30,7 @@ String? trustEditError(String answer) {
   return kTrustNoAnswer;
 }
 
-const kTrustNoAnswer = "Boring Remote's background service didn't answer, so nothing was changed.";
+const kTrustNoAnswer = "Boring Remote didn't answer, so nothing was changed. Try again.";
 
 /// Local options on the Controller: the Target keys it pinned, and the tokens Targets issued it.
 const kDirectLinkKnownOption = 'boring-direct-link-known';
@@ -255,7 +255,7 @@ class _TrustedControllersPageState extends State<TrustedControllersPage> {
         Text(kTrustedTitle, style: t.headlineSmall),
         const SizedBox(height: Kit.s2),
         if (widget.waiting != null) widget.waiting!,
-        Text('These computers get into this one without asking. Remove one and it has to ask again.',
+        Text('These computers can connect to this one without asking. Remove one and it has to ask again.',
             style: t.bodySmall),
         if (widget.onNewAlwaysAsk != null)
           SwitchListTile(
@@ -302,7 +302,7 @@ class _TrustedControllersPageState extends State<TrustedControllersPage> {
           const SizedBox(height: Kit.s6),
           Text('Removed', style: t.titleMedium),
           const SizedBox(height: Kit.s2),
-          Text('These have to ask before they get in. Allow one and it gets in without asking again.',
+          Text('These have to ask before they connect. Allow one and it can connect without asking again.',
               style: t.bodySmall),
           const SizedBox(height: Kit.s3),
           for (final c in _removed)
@@ -353,11 +353,11 @@ class _TrustedControllersPageState extends State<TrustedControllersPage> {
 }
 
 /// The helper line under each "Always ask for password" switch.
-String alwaysAskWhy() => "It needs this ${KitWords.one}'s Unattended Password every time it connects. "
+String alwaysAskWhy() => "It needs this ${KitWords.one}'s Boring Remote password every time it connects. "
     'Turning it on makes every computer that saved the password type it again.';
 
 /// What turning it on asks for.
-String alwaysAskAsk() => "Type this ${KitWords.one}'s Unattended Password to turn this on.";
+String alwaysAskAsk() => "Type this ${KitWords.one}'s Boring Remote password to turn this on.";
 
 const kNewAlwaysAskWhy = 'Computers let in from now on start with Always ask for password on.';
 
@@ -388,7 +388,7 @@ String approvalWho(String trust, String ip) {
 /// Hex characters of a Trusted Controllers key an ask carries (libs/base/src/trust.rs KEY_PREFIX_LEN).
 const kTrustKeyPrefixLen = 16;
 
-const kApprovalWhy = "If you allow it, it can get in next time without asking. You can remove it in Settings.";
+const kApprovalWhy = "If you allow it, it can connect next time without asking. You can remove it in Settings.";
 
 /// What the Target shows when an unknown Mac asks to come in. Plain words, two choices.
 /// It scrolls rather than clips when the connection window is short.

@@ -49,13 +49,13 @@ class LinkBadge extends StatelessWidget {
 
   static String? label(LinkState link) => switch (link) {
         LinkState.unknown => null,
-        LinkState.local => 'Local',
-        LinkState.localWired => 'Local · wired',
-        LinkState.localWiFi => 'Local · Wi-Fi',
-        // 1.9.2: Quality, beside it, already says High Efficiency.
-        LinkState.localHighEfficiency => 'Local',
-        LinkState.localWiredHighEfficiency => 'Local · wired',
-        LinkState.localWiFiHighEfficiency => 'Local · Wi-Fi',
+        LinkState.local => 'Same network',
+        LinkState.localWired => 'Same network · wired',
+        LinkState.localWiFi => 'Same network · Wi-Fi',
+        // 1.9.2: Quality, beside it, already says Smooth and sharp (High Efficiency).
+        LinkState.localHighEfficiency => 'Same network',
+        LinkState.localWiredHighEfficiency => 'Same network · wired',
+        LinkState.localWiFiHighEfficiency => 'Same network · Wi-Fi',
         LinkState.viaInternet => 'Via internet',
       };
 
@@ -118,7 +118,7 @@ class _SessionToolbarState extends State<SessionToolbar> {
   Widget build(BuildContext context) {
     final w = widget;
     final he = w.link.isHighEfficiency;
-    final qualities = he ? {_highEfficiency: 'High Efficiency', ...w.qualities} : w.qualities;
+    final qualities = he ? {_highEfficiency: 'Smooth and sharp', ...w.qualities} : w.qualities;
     final quality = he ? _highEfficiency : w.quality;
     final qualityLabel = qualities[quality] ?? qualities.values.first;
     return Container(

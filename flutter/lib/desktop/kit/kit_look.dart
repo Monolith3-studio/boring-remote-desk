@@ -254,7 +254,7 @@ const _byText = <String, (String, String?, String?)>{
   'Please wait for the remote side to accept your session request...':
       ('Waiting for Allow', 'Someone at that computer needs to click Allow.', null),
   'Do you want to enter again?':
-      ("That password didn't work", "Type it again. It's the Unattended Password set on that computer.", null),
+      ("That password didn't work", "Type it again. It's that computer's Boring Remote password, not its login password.", null),
   'Timeout': (_couldNot, "That computer didn't answer in time.", _checkOn),
   'Remote desktop is offline': (_couldNot, 'That computer is offline.', _checkOn),
   'Offline': (_couldNot, 'That computer is offline.', _checkOn),
@@ -348,6 +348,6 @@ class KitMessage extends StatelessWidget {
 class KitPasswordWords {
   KitPasswordWords._();
   static String get title => 'Password for that computer';
-  static String get body => 'Type the Unattended Password that was set on that computer.';
+  static String get body => "Type its Boring Remote password, not its login password. It's on that computer, on the Boring Remote Home screen.";
   static String get remember => 'Remember it on this ${KitWords.one}';
 }

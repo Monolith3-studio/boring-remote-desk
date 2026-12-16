@@ -181,7 +181,7 @@ void main() {
     await tester.pumpWidget(host(MacHome(
         macs: macs, lan: lan, onConnect: (_) {})));
     expect(find.text('On this network'), findsOneWidget);
-    expect(find.text('Used before'), findsOneWidget);
+    expect(find.text('Recent'), findsOneWidget);
   });
 
   testWidgets('notices from the page show above the Address box', (tester) async {

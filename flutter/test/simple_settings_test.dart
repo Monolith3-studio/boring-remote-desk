@@ -72,13 +72,13 @@ void main() {
 
   testWidgets('Unattended Password: says whether one is set, never shows it', (tester) async {
     await tester.pumpWidget(host(settings(passwordSet: false)));
-    expect(find.text('Password for when no one is here'), findsOneWidget);
+    expect(find.text('Boring Remote password'), findsOneWidget);
     expect(find.text('Not set. Someone has to be at this Mac to click Allow each time.'), findsOneWidget);
     expect(find.text(passwordCopy['choose']!), findsOneWidget);
     expect(find.text(passwordCopy['generate']!), findsOneWidget);
     expect(find.byKey(UnattendedPasswordPanel.ownKey), findsOneWidget, reason: '1.8.1: type your own');
     await tester.pumpWidget(host(settings(passwordSet: true)));
-    expect(find.text('Set. Your other computers can get in with it when no one is here. See it on the Home screen.'), findsOneWidget);
+    expect(find.text('Set. Your other computers can connect with it when no one is here. See it on the Home screen.'), findsOneWidget);
     expect(find.text(passwordCopy['change']!), findsOneWidget);
     expect(find.byKey(UnattendedPasswordPanel.typedKey), findsNothing, reason: 'never shows the one set');
   });
@@ -97,7 +97,7 @@ void main() {
     await tester.tap(find.text(passwordCopy['saved.button']!));
     await tester.pump();
     expect(find.text('Abc23defGhjk45mnPqrs'), findsNothing);
-    expect(find.text('Set. Your other computers can get in with it when no one is here. See it on the Home screen.'), findsOneWidget);
+    expect(find.text('Set. Your other computers can connect with it when no one is here. See it on the Home screen.'), findsOneWidget);
   });
 
   testWidgets('Copy puts it on the clipboard and takes it off a minute later', (tester) async {
@@ -135,10 +135,12 @@ void main() {
     await tester.tap(find.text(passwordCopy['confirm.trusted']!));
     await tester.pump();
     await tester.ensureVisible(find.text(passwordCopy['confirm.replace']!));
+    await tester.pump();
     await tester.tap(find.text(passwordCopy['confirm.replace']!));
     await tester.pump();
     expect((made, removed), (0, 0), reason: 'Replace opens the choice; nothing changes yet');
     await tester.ensureVisible(find.byKey(UnattendedPasswordPanel.makeKey));
+    await tester.pump();
     await tester.tap(find.byKey(UnattendedPasswordPanel.makeKey));
     await tester.pump();
     expect((made, removed), (1, 1));
@@ -158,7 +160,7 @@ void main() {
     await tester.pumpWidget(host(settings(
         remoteAccess: false, onRemoteAccess: access.add, openAtLogin: false, onOpenAtLogin: login.add,
         checkUpdates: true, onCheckUpdates: updates.add)));
-    await tester.tap(find.widgetWithText(SwitchListTile, 'Let your other computers in'));
+    await tester.tap(find.widgetWithText(SwitchListTile, 'Let other computers connect'));
     await tester.tap(find.widgetWithText(SwitchListTile, 'Open Boring Remote at login'));
     await tester.tap(find.widgetWithText(SwitchListTile, 'Check for updates'));
     expect(access, [true]);
@@ -188,10 +190,10 @@ void main() {
       (tester) async {
     final login = <bool>[];
     tall(tester);
-    const why = "Turn this off and your other computers can't get into this one, starting now. "
-        'Turn it back on to let them in. Your Mac may ask you to confirm, and Boring Remote may restart.';
+    const why = "Turn this off and other computers can't connect to this one, starting now. "
+        'Turn it back on any time. Your Mac may ask you to confirm, and Boring Remote may restart.';
     await tester.pumpWidget(host(settings(remoteAccess: true, onRemoteAccess: login.add)));
-    await tester.tap(find.widgetWithText(SwitchListTile, 'Let your other computers in'));
+    await tester.tap(find.widgetWithText(SwitchListTile, 'Let other computers connect'));
     await tester.pump();
     expect(find.text(why), findsOneWidget);
     expect(login, isEmpty);
@@ -199,7 +201,7 @@ void main() {
     await tester.pump();
     expect(find.text(why), findsNothing);
     expect(login, isEmpty);
-    await tester.tap(find.widgetWithText(SwitchListTile, 'Let your other computers in'));
+    await tester.tap(find.widgetWithText(SwitchListTile, 'Let other computers connect'));
     await tester.pump();
     await tester.tap(find.text('Turn off'));
     await tester.pump();
@@ -208,7 +210,7 @@ void main() {
   });
 
   testWidgets('set up another computer: download link, copy the link, three plain steps', (tester) async {
-    tester.view.physicalSize = const Size(1200, 2400);
+    tester.view.physicalSize = const Size(1200, 3600);
     addTearDown(tester.view.resetPhysicalSize);
     final opened = <String>[], copied = <String>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
@@ -273,7 +275,7 @@ void main() {
     expect(got, ['Tr0ut-river9']);
     expect(find.text(passwordCopy['saved']!), findsOneWidget);
     expect(find.text('Tr0ut-river9'), findsNothing);
-    expect(find.text('Set. Your other computers can get in with it when no one is here. See it on the Home screen.'), findsOneWidget);
+    expect(find.text('Set. Your other computers can connect with it when no one is here. See it on the Home screen.'), findsOneWidget);
   });
 
   testWidgets('a typed password the service refuses says why and keeps the field', (tester) async {

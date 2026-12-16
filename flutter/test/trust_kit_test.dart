@@ -33,8 +33,8 @@ void main() {
     expect(jsonDecode(trustEdit('always_ask', 'aa11', on: true, password: 'pw')),
         {'op': 'always_ask', 'key': 'aa11', 'on': true, 'password': 'pw'});
     expect(trustEditError('{"ok":true}'), isNull);
-    expect(trustEditError('{"ok":false,"error":"That isn\'t this computer\'s Unattended Password."}'),
-        "That isn't this computer's Unattended Password.");
+    expect(trustEditError('{"ok":false,"error":"That isn\'t this computer\'s Boring Remote password."}'),
+        "That isn't this computer's Boring Remote password.");
     expect(trustEditError(''), kTrustNoAnswer, reason: 'no answer is never taken as saved');
     expect(trustEditError('{"ok":false}'), kTrustNoAnswer);
   });
@@ -119,7 +119,7 @@ void main() {
     expect(find.text('Always ask for password'), findsNWidgets(2));
     expect(find.text(alwaysAskWhy()), findsNWidgets(2));
     expect(alwaysAskWhy(),
-        "It needs this Mac's Unattended Password every time it connects. Turning it on makes every computer that saved the password type it again.");
+        "It needs this Mac's Boring Remote password every time it connects. Turning it on makes every computer that saved the password type it again.");
     expect([value(tester, 'aa11'), value(tester, 'bb22')], [false, true]);
 
     // Off: no password needed, saved at once.
@@ -128,7 +128,7 @@ void main() {
     expect(sent, ['bb22 false ']);
     expect(value(tester, 'bb22'), isFalse);
 
-    // On: the Unattended Password, typed here, first. Cancel changes nothing.
+    // On: the Boring Remote password, typed here, first. Cancel changes nothing.
     await tester.tap(find.byKey(const ValueKey('always-ask-aa11')));
     await tester.pumpAndSettle();
     expect(find.text(alwaysAskAsk()), findsOneWidget);
@@ -152,7 +152,7 @@ void main() {
   });
 
   testWidgets('a refused change shows why and leaves the page as saved', (tester) async {
-    const why = "That isn't this computer's Unattended Password.";
+    const why = "That isn't this computer's Boring Remote password.";
     await tester.pumpWidget(page(answer: why));
     await tester.tap(find.byKey(const ValueKey('always-ask-aa11')));
     await tester.pumpAndSettle();

@@ -255,14 +255,14 @@ class AccessWords {
   static const control = 'Accessibility';
   static const controlWhy = 'So people who connect can use the mouse and keyboard.';
   static const input = 'Input Monitoring';
-  static String get inputWhy => 'So keyboard shortcuts reach this ${KitWords.one}.';
-  static String get on => 'Let your other computers in';
+  static String get inputWhy => 'So people who connect can use keyboard shortcuts.';
+  static String get on => 'Let other computers connect';
   static const onWhy = 'The switch above.';
-  static const running = 'Boring Remote running in the background';
-  static String get runningWhy => 'So your other computers can get in with this window closed.';
-  static const listening = 'Open for connections';
+  static const running = 'Boring Remote is on';
+  static String get runningWhy => 'So your other computers can connect with this window closed.';
+  static const listening = 'Other computers can find this one';
   static String get listeningWhy => 'So your other computers on this network can reach this one.';
-  static String get reach => 'Let computers on this network reach Boring Remote';
+  static String get reach => 'Let computers on this network connect';
   static const reachWhy = 'Windows asks once. Click “Yes”.';
   // v1.7 t31: Setup and Access, the way out when a switch is on and macOS still says no.
   static const stuckTitle = 'Switch is on but still not working?';

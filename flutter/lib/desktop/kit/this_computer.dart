@@ -13,10 +13,10 @@ const kShownNone = 'none'; // set before 1.9.2, or changed some other way: only 
 /// Every word the card shows, in one place, for review (humanizer).
 const thisComputerCopy = <String, String>{
   'id': 'Machine ID',
-  'id.help': 'On your other computer, type the Machine ID, then the password.',
+  'id.help': "The Machine ID is like a phone number. Type it on your other computer, then the password.",
   'ready': 'Ready',
   'checking': 'Checking…',
-  'offline': 'Not reachable right now',
+  'offline': 'Offline',
   'password': 'Password',
   'show': 'Show password',
   'hide': 'Hide password',

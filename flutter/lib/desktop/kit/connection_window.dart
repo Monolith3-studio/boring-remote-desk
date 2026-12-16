@@ -21,7 +21,7 @@ class ConnectedWords {
       };
 
   static String status({required bool allowed, required bool ended}) =>
-      !allowed ? 'Asking to come in' : (ended ? 'Disconnected' : 'Connected');
+      !allowed ? 'Wants to connect' : (ended ? 'Disconnected' : 'Connected');
 
   static String get unnamed => 'A computer on this network';
   static const permissionsTitle = 'What they can do';

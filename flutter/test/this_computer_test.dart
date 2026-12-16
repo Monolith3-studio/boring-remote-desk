@@ -82,7 +82,7 @@ void main() {
     await tester.pumpWidget(host(card(reachable: () async => up)));
     await tester.pump();
     expect(find.text('123 456 789'), findsOneWidget);
-    expect(find.text('Not reachable right now'), findsOneWidget);
+    expect(find.text('Offline'), findsOneWidget);
     up = true;
     await tester.pump(const Duration(seconds: 10));
     await tester.pump();

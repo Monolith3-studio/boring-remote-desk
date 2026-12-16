@@ -118,10 +118,10 @@ class _SimpleSettingsState extends State<SimpleSettings> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Password for when no one is here', style: t.titleMedium),
+        Text('Boring Remote password', style: t.titleMedium),
         const SizedBox(height: Kit.s2),
         Text(isSet
-            ? 'Set. Your other computers can get in with it when no one is here. See it on the Home screen.'
+            ? 'Set. Your other computers can connect with it when no one is here. See it on the Home screen.'
             : 'Not set. Someone has to be at this ${KitWords.one} to click Allow each time.'),
         const SizedBox(height: Kit.s2),
         UnattendedPasswordPanel(
@@ -215,16 +215,16 @@ class _SimpleSettingsState extends State<SimpleSettings> {
         _passwordSection(t),
         const SizedBox(height: Kit.s5),
         SwitchListTile(
-          title: Text('Let your other computers in'),
-          subtitle: Text('Keeps this ${KitWords.one} open to them, even after a restart.', style: t.bodySmall),
+          title: Text('Let other computers connect'),
+          subtitle: Text('They can connect even when this window is closed, and after a restart.', style: t.bodySmall),
           value: widget.remoteAccess && !_confirmStop,
           onChanged: (on) => on ? widget.onRemoteAccess(true) : setState(() => _confirmStop = true),
           contentPadding: EdgeInsets.zero,
         ),
         if (_confirmStop) ...[
           // Off stops the service now, so the buyer reads exactly that before it happens.
-          Text("Turn this off and your other computers can't get into this one, starting now. "
-              'Turn it back on to let them in. Your ${KitWords.one} may ask you to confirm, and Boring Remote '
+          Text("Turn this off and other computers can't connect to this one, starting now. "
+              'Turn it back on any time. Your ${KitWords.one} may ask you to confirm, and Boring Remote '
               'may restart.'),
           const SizedBox(height: Kit.s2),
           Row(children: [
@@ -243,7 +243,7 @@ class _SimpleSettingsState extends State<SimpleSettings> {
         if (widget.openAtLogin != null)
           SwitchListTile(
             title: const Text('Open Boring Remote at login'),
-            subtitle: Text('Opens this window when you log in. Your other computers can get in either way.',
+            subtitle: Text('Opens this window when you log in. Other computers can connect either way.',
                 style: t.bodySmall),
             value: _openAtLogin ?? widget.openAtLogin!,
             onChanged: (on) {

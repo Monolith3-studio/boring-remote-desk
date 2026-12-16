@@ -249,7 +249,7 @@ class _MacHomeState extends State<MacHome> {
           ],
           if (shown.isNotEmpty) ...[
             if (here.isNotEmpty) const SizedBox(height: Kit.s5),
-            Text('Used before', style: group),
+            Text('Recent', style: group),
           ],
           for (final m in shown)
             ListTile(
@@ -293,17 +293,17 @@ class MachineIdConflictNotice extends StatelessWidget {
 /// 1.8.3: Windows shows it too, with its own last two lines.
 Map<String, String> get serviceCopy => Platform.isWindows ? _serviceCopyWindows : _serviceCopyMac;
 const _serviceCopyMac = <String, String>{
-  'down': "Other computers can't reach this one right now. Boring Remote's background service is off or not running.",
-  'start': 'Start it',
-  'starting': 'Starting… macOS asks for your password.',
+  'down': "Other computers can't connect to this one right now. Boring Remote is turned off.",
+  'start': 'Turn it on',
+  'starting': 'Turning it on… Your Mac asks for its login password.',
   'failed': "That didn't work. Quit Boring Remote, drag it from the download into Applications again, "
-      'open it, then click Start it.',
+      'open it, then click Turn it on.',
 };
 const _serviceCopyWindows = <String, String>{
-  'down': "Other computers can't reach this one right now. Boring Remote's background service is off or not running.",
-  'start': 'Start it',
-  'starting': 'Starting… click Yes if Windows asks.',
-  'failed': "That didn't work. Run the Boring Remote installer again, then click Start it.",
+  'down': "Other computers can't connect to this one right now. Boring Remote is turned off.",
+  'start': 'Turn it on',
+  'starting': 'Turning it on… Click Yes if Windows asks.',
+  'failed': "That didn't work. Run the Boring Remote installer again, then click Turn it on.",
 };
 
 /// 1.8.1: Home's notice while the background service is down. [isDown] is checked when it shows;
