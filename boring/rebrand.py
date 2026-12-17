@@ -1951,6 +1951,11 @@ SIMPLE_SETTINGS_METHOD = (
     "            await mainSetLocalBoolOption(kBoringUpdateCheckOption, on);\n"
     "            setState(() {});\n"
     "          },\n"
+    "          appearance: MyTheme.getThemeModePreference(),\n"
+    "          onAppearance: (m) async {\n"
+    "            await MyTheme.changeDarkMode(m);\n"
+    "            if (mounted) setState(() {});\n"
+    "          },\n"
     "          openUrl: (u) => launchUrlString(u), // Download Boring Remote (ticket 15)\n"
     "          advanced: [\n"
     "            // boring-remote: v1.7 t04 adds Trusted Controllers here.\n"
@@ -2017,9 +2022,9 @@ PATCHES += [
     (PORT_FWD, "color: MyTheme.border", "color: Kit.line", "port forward: kit border"),
     (PORT_FWD, "color: const Color(0xFF007F00),", "color: Kit.panel,", "port forward: listening bar"),
     (PORT_FWD, "style: const TextStyle(fontSize: 16, color: Colors.white),",
-     "style: const TextStyle(fontSize: 16, color: Kit.paper),", "port forward: listening text"),
-    (PORT_FWD, "fontSize: 10, color: Color(0xFFDDDDDD), height: 1.2),",
-     "fontSize: 12, color: Kit.muted, height: 1.2),", "port forward: listening tip, 12px floor"),
+     "style: TextStyle(fontSize: 16, color: Kit.paper),", "port forward: listening text"),
+    (PORT_FWD, "const TextStyle(\n                          fontSize: 10, color: Color(0xFFDDDDDD), height: 1.2),",
+     "TextStyle(\n                          fontSize: 12, color: Kit.muted, height: 1.2),", "port forward: listening tip, 12px floor"),
     (PORT_FWD, "              ? MyTheme.currentThemeMode() == ThemeMode.dark\n"
      "                  ? const Color(0xFF202020)\n                  : const Color(0xFFF4F5F6)\n"
      "              : Theme.of(context).colorScheme.background),",
@@ -2563,8 +2568,8 @@ PATCHES += [
 # errors in plain words with one next step), the session toolbar and the menus behind More, All
 # settings, the connection window (and Allow no longer minimises it), the Windows install screen.
 # common.dart's boringKit() puts a surface in the kit, with the theme extensions upstream code
-# reads (MyTheme.color, MyTheme.tabbar) in kit tokens. The kit has no light variant, so Mac and
-# Windows always run dark and the Theme card goes. The toolbar's own palette (_ToolbarTheme) moves
+# reads (MyTheme.color, MyTheme.tabbar) in kit tokens. The kit has a light and a dark look
+# (1.9.3); the choice is on the simple Settings page, so upstream's Theme card goes. The toolbar's own palette (_ToolbarTheme) moves
 # to kit tokens on every desktop, as the MyTheme palette above does.
 LOOK_TAB_PAGE = "flutter/lib/desktop/pages/desktop_tab_page.dart"
 LOOK_INSTALL = "flutter/lib/desktop/pages/install_page.dart"
@@ -2575,7 +2580,7 @@ LOOK_GATE = "(isMacOS || isWindows)"
 LOOK_COMMON = (
     "// boring-remote: v1.7 review. The kit for the upstream surfaces Mac and Windows still show,\n"
     "// with the theme extensions upstream code reads (MyTheme.color, MyTheme.tabbar) in kit tokens.\n"
-    "final ThemeData boringKitTheme = kitLook(Kit.theme()).copyWith(extensions: const <ThemeExtension<dynamic>>[\n"
+    "ThemeData get boringKitTheme => kitLook(Kit.theme()).copyWith(extensions: <ThemeExtension<dynamic>>[\n"
     "  ColorThemeExtension(\n"
     "      border: Kit.line,\n"
     "      border2: Kit.line,\n"
@@ -2600,6 +2605,17 @@ LOOK_COMMON = (
     "      closeHoverColor: Kit.line,\n"
     "      selectedTabBackgroundColor: Kit.glass),\n"
     "]);\n\n"
+    "/// 1.9.3: puts the kit in the look [mode] asks for and draws this window again. Every window and the\n"
+    "/// connection window run it: at start, on a pick in Settings, and when the system changes.\n"
+    "void boringSetLook(ThemeMode mode) {\n"
+    "  final dark = mode == ThemeMode.dark ||\n"
+    "      (mode == ThemeMode.system &&\n"
+    "          WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.dark);\n"
+    "  if (Kit.dark == dark) return;\n"
+    "  Kit.dark = dark;\n"
+    "  final context = Get.context;\n"
+    "  if (context != null) RefreshWrapper.of(context)?.rebuild();\n"
+    "}\n\n"
     "/// [child] in the kit on Mac and Windows; other platforms keep the upstream look.\n"
     "Widget boringKit(Widget child, {Key? key}) =>\n"
     f"    {LOOK_GATE} ? Theme(key: key, data: boringKitTheme, child: child) : child;\n\n")
@@ -2736,20 +2752,40 @@ PATCHES[:] = [(rel, old, new.replace(*LOOK_ALLOW) if rel == CM_PAGE and isinstan
 if not any(rel == CM_PAGE and LOOK_ALLOW[1] in new for rel, _, new, _ in PATCHES):
     raise SystemExit("rebrand: t04's approval prompt moved; the v1.7 review fold for Allow found nothing")
 PATCHES += [
-    # the kit for upstream surfaces, and Mac and Windows always light (1.9.2)
+    # the kit for upstream surfaces, light or dark (1.9.3)
     (DART_COMMON, "import 'package:flutter_hbb/desktop/widgets/refresh_wrapper.dart';\n",
      "import 'package:flutter_hbb/desktop/widgets/refresh_wrapper.dart';\n"
      "import 'package:flutter_hbb/desktop/kit/kit.dart';\n"
      "import 'package:flutter_hbb/desktop/kit/kit_look.dart';\n", "kit look imports"),
     (DART_COMMON, "class MyTheme {\n  MyTheme._();\n", LOOK_COMMON + "class MyTheme {\n  MyTheme._();\n",
      "boringKit: an upstream surface in the kit"),
-    (DART_COMMON, "  static ThemeMode getThemeModePreference() {\n    return themeModeFromString(",
-     "  static ThemeMode getThemeModePreference() {\n"
-     f"    if {LOOK_GATE} return ThemeMode.light; // boring-remote: the kit is light (1.9.2)\n"
-     "    return themeModeFromString(", "Mac and Windows always run the light kit"),
+    (DART_COMMON, "    Get.changeThemeMode(mode);\n    if (desktopType == DesktopType.main ||",
+     "    Get.changeThemeMode(mode);\n"
+     "    boringSetLook(mode); // boring-remote: 1.9.3, the kit follows\n"
+     "    if (desktopType == DesktopType.main ||", "a picked look reaches the kit"),
+    (DART_COMMON, "  final userPreference = MyTheme.getThemeModePreference();\n  if (userPreference != ThemeMode.system) {\n"
+     "    if (isMacOS) {\n      await RdPlatformChannel.instance.changeSystemWindowTheme(\n"
+     "          userPreference == ThemeMode.light\n",
+     "  // boring-remote: 1.9.3: always the look the kit is in, so going back to Automatic moves the title bar too.\n"
+     "  {\n"
+     "    if (isMacOS) {\n      await RdPlatformChannel.instance.changeSystemWindowTheme(\n"
+     "          !Kit.dark\n", "the title bar follows the kit"),
+    ("flutter/lib/main.dart", "  final botToastBuilder = BotToastInit();\n  runApp(RefreshWrapper(\n",
+     "  boringSetLook(themeMode); // boring-remote: 1.9.3\n"
+     "  final botToastBuilder = BotToastInit();\n  runApp(RefreshWrapper(\n", "a session or connection window opens in the look"),
+    ("flutter/lib/main.dart", "    super.initState();\n    WidgetsBinding.instance.window.onPlatformBrightnessChanged = () {\n",
+     "    super.initState();\n    boringSetLook(MyTheme.currentThemeMode()); // boring-remote: 1.9.3\n"
+     "    WidgetsBinding.instance.window.onPlatformBrightnessChanged = () {\n", "the main window opens in the look"),
+    ("flutter/lib/main.dart", "      Get.changeThemeMode(to);\n",
+     "      Get.changeThemeMode(to);\n      boringSetLook(to); // boring-remote: 1.9.3\n", "Automatic follows the system"),
+    ("flutter/lib/main.dart", "      darkTheme: MyTheme.darkTheme,\n      themeMode: themeMode,\n",
+     f"      darkTheme: {LOOK_GATE} ? boringKitTheme : MyTheme.darkTheme,\n      themeMode: themeMode,\n", "dark windows in the kit"),
+    ("flutter/lib/main.dart", "          darkTheme: MyTheme.darkTheme,\n          themeMode: MyTheme.currentThemeMode(),\n",
+     f"          darkTheme: {LOOK_GATE} ? boringKitTheme : MyTheme.darkTheme,\n          themeMode: MyTheme.currentThemeMode(),\n",
+     "the dark main window in the kit"),
     (SETTINGS, "  Widget theme() {\n    final current = MyTheme.getThemeModePreference().toShortString();\n",
      "  Widget theme() {\n"
-     f"    if {LOOK_GATE} return const Offstage(); // boring-remote: the kit has one look\n"
+     f"    if {LOOK_GATE} return const Offstage(); // boring-remote: Appearance is on the simple page (1.9.3)\n"
      "    final current = MyTheme.getThemeModePreference().toShortString();\n", "no Theme card on Mac and Windows"),
     # dialogs: every overlay dialog in the kit, connection messages in plain words
     (DART_COMMON, "                  onPointerUp: (_) => innerClicked = true,\n"
@@ -2792,17 +2828,19 @@ PATCHES += [
      "  static const Color hoverRedColor = Colors.red;\n",
      "  // boring-remote: v1.7 review: toolbar and More icons in kit tokens (a coral fill marks\n"
      "  // recording or a call to end; it never sits under text).\n"
-     "  static const Color blueColor = Kit.glass;\n"
-     "  static const Color hoverBlueColor = Kit.line;\n"
-     "  static Color inactiveColor = Kit.panel;\n"
-     "  static Color hoverInactiveColor = Kit.glass;\n\n"
+     "  static Color get blueColor => Kit.glass;\n"
+     "  static Color get hoverBlueColor => Kit.line;\n"
+     "  static Color get inactiveColor => Kit.panel;\n"
+     "  static Color get hoverInactiveColor => Kit.glass;\n\n"
      "  static const Color redColor = Kit.coral;\n"
      "  static const Color hoverRedColor = Kit.coral;\n", "toolbar palette in kit tokens"),
-    # 1.9.2, the light kit: upstream's white icons and labels would be white on white.
+    # upstream's white icons and labels would be white on white in the light look.
+    (T07_TOOLBAR, "const ColorFilter.mode(Colors.white, BlendMode.srcIn)", "ColorFilter.mode(Colors.white, BlendMode.srcIn)",
+     "toolbar icon colour not const"),
     (T07_TOOLBAR, "ColorFilter.mode(Colors.white, BlendMode.srcIn)", "ColorFilter.mode(Kit.paper, BlendMode.srcIn)",
-     "toolbar icons dark on the light kit"),
+     "toolbar icons in the kit's text colour"),
     (T07_TOOLBAR, "                style: const TextStyle(\n                  color: Colors.black,\n",
-     "                style: const TextStyle(\n                  color: Kit.ink,\n", "toolbar display number on its icon"),
+     "                style: TextStyle(\n                  color: Kit.ink,\n", "toolbar display number on its icon"),
     (T07_TOOLBAR, "ColorFilter.mode(_ToolbarTheme.blueColor, BlendMode.srcIn)",
      "ColorFilter.mode(Kit.paper, BlendMode.srcIn)", "collapsed toolbar display icon"),
     (T07_TOOLBAR, "globalMonitorsWidget(width, Colors.white, Colors.black38)",
@@ -2812,7 +2850,19 @@ PATCHES += [
     (T07_TOOLBAR, "color: display.value == i ? activeBgColor : Colors.white,",
      "color: display.value == i ? activeBgColor : Kit.muted,", "monitor map: the others"),
     (DART_COMMON, "static const Color darkGray = Color.fromARGB(255, 148, 148, 148);",
-     "static const Color darkGray = Kit.muted;", "small grey text reads on the light kit"),
+     "static Color get darkGray => Kit.muted;", "small grey text reads on the kit"),
+    # darkGray follows the look, so the phone pages (compiled in, never shown here) can't hold it in a const
+    ("flutter/lib/mobile/pages/connection_page.dart", "helperStyle: const TextStyle(", "helperStyle: TextStyle(", "darkGray not const"),
+    ("flutter/lib/mobile/pages/connection_page.dart", "labelStyle: const TextStyle(", "labelStyle: TextStyle(", "darkGray not const"),
+    ("flutter/lib/mobile/pages/connection_page.dart", "icon: const Icon(Icons.arrow_forward,", "icon: Icon(Icons.arrow_forward,",
+     "darkGray not const"),
+    ("flutter/lib/mobile/pages/server_page.dart", "const TextStyle(fontSize: 12, color: MyTheme.darkGray)",
+     "TextStyle(fontSize: 12, color: MyTheme.darkGray)", "darkGray not const"),
+    ("flutter/lib/mobile/pages/server_page.dart", "style: const TextStyle(color: MyTheme.darkGray)",
+     "style: TextStyle(color: MyTheme.darkGray)", "darkGray not const"),
+    (T07_TOOLBAR, "{Color hoverColor = _ToolbarTheme.blueColor}) {\n", "{Color? hoverColor}) {\n", "toolbar hover follows the look"),
+    (T07_TOOLBAR, "(bgColor ?? hoverColor).withOpacity(0.15)",
+     "(bgColor ?? hoverColor ?? _ToolbarTheme.blueColor).withOpacity(0.15)", "toolbar hover follows the look (fallback)"),
 ] + [
     p for page in LOOK_REMOTE_PAGES for p in (
         (page, "    remoteToolbar(BuildContext context) => RemoteToolbar(\n",
@@ -2900,10 +2950,10 @@ PATCHES += [
      f"                                color: {LOOK_GATE} ? Kit.muted : Colors.white,\n"
      f"                                fontSize: {LOOK_GATE} ? 12 : 8,\n", "chat time 12px floor"),
     (LOOK_CHAT, "                      textColor: Colors.white,\n",
-     f"                      textColor: {LOOK_GATE} ? Kit.paper : Colors.white,\n", "chat text on the light kit"),
+     f"                      textColor: {LOOK_GATE} ? Kit.paper : Colors.white,\n", "chat text on the kit"),
     (LOOK_CHAT, "                                style: TextStyle(color: Colors.white)),\n",
      f"                                style: TextStyle(color: {LOOK_GATE} ? Kit.paper : Colors.white)),\n",
-     "chat message text on the light kit"),
+     "chat message text on the kit"),
     # Windows install screen
     (LOOK_INSTALL, "import 'package:flutter_hbb/models/state_model.dart';\n",
      "import 'package:flutter_hbb/models/state_model.dart';\n"

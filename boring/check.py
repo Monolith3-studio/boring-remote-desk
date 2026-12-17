@@ -1949,12 +1949,12 @@ def look_checks(c):
     common, gate = c.read(rebrand.DART_COMMON), rebrand.LOOK_GATE
     off = [f"{rel}: {h}" for rel in LOOK_KIT for h in LOOK_OFF_KIT.findall(strip_tests_and_comments(c.read(rel)))]
     off += [f"{rel}: coral text" for rel in LOOK_KIT if not c.read(rel) or LOOK_CORAL_TEXT.search(c.read(rel))]
-    for needle in ("final ThemeData boringKitTheme = kitLook(Kit.theme())",
+    for needle in ("ThemeData get boringKitTheme => kitLook(Kit.theme())",
                    f"{gate} ? Theme(key: key, data: boringKitTheme, child: child) : child;",
-                   f"if {gate} return ThemeMode.light;"):
+                   "Kit.dark = dark;", "boringSetLook(mode); // boring-remote: 1.9.3"):
         if needle not in common:
             off.append(f"common.dart: no {needle[:48]}")
-    c.fact("look kit wired: Mac and Windows run the light kit, kit look files use kit tokens, coral never text",
+    c.fact("look kit wired: Mac and Windows run the kit in the chosen look, kit look files use kit tokens, coral never text",
            not off, "; ".join(off[:10]))
 
     # Dialogs: the kit branch of msgboxContent comes before RustDesk's coloured icons.
@@ -1977,7 +1977,7 @@ def look_checks(c):
     palette = fn_body(bar, "class _ToolbarTheme {") or ""
     missing = [f"{rel}: not wrapped" for rel in rebrand.LOOK_REMOTE_PAGES
                if "remoteToolbar(BuildContext context) => boringKit(RemoteToolbar(" not in c.read(rel)]
-    missing += [n for n in ("static const Color blueColor = Kit.glass;", "static const Color redColor = Kit.coral;")
+    missing += [n for n in ("static Color get blueColor => Kit.glass;", "static const Color redColor = Kit.coral;")
                 if n not in palette]
     missing += [f"_ToolbarTheme: {h}" for h in re.findall(r"MyTheme\.(?:button|accent)\b|Colors\.(?:red|grey)\w*", palette)]
     c.fact("session toolbar and its More menus in the kit on Mac and Windows", not missing, "; ".join(missing))
@@ -1989,7 +1989,7 @@ def look_checks(c):
         (c.read(rebrand.LOOK_TAB_PAGE), "page: boringKit(\n              DesktopSettingPage("),
         (card, "return KitSection(title: translate(title)"),
         (settings, "return KitTabRow("),
-        (settings, f"if {gate} return const Offstage(); // boring-remote: the kit has one look"),
+        (settings, f"if {gate} return const Offstage(); // boring-remote: Appearance is on the simple page (1.9.3)"),
     ] if n not in text]
     if card.find("return KitSection(") > card.find("Card(\n") >= 0:
         missing.append("_Card builds RustDesk's card before the kit section")
