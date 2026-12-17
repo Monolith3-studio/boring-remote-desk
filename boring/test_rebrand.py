@@ -2682,9 +2682,14 @@ class RebrandSeam(unittest.TestCase):
     # --- v1.7 review: nothing left in the RustDesk look ------------------------------
     def test_more_menus_back_in_rustdesk_colours_fails_check(self):
         self.rebrand()
-        self.edit(rebrand.T07_TOOLBAR, "static const Color blueColor = Kit.glass;",
+        self.edit(rebrand.T07_TOOLBAR, "static Color get blueColor => Kit.glass;",
                   "static const Color blueColor = MyTheme.button;")
         self.assert_check_fails("session toolbar and its More menus in the kit on Mac and Windows")
+
+    def test_a_look_that_never_reaches_the_kit_fails_check(self):
+        self.rebrand()
+        self.edit(rebrand.DART_COMMON, "    boringSetLook(mode); // boring-remote: 1.9.3, the kit follows\n", "")
+        self.assert_check_fails("look kit wired")
 
     def test_rustdesk_cards_back_in_all_settings_fails_check(self):
         self.rebrand()

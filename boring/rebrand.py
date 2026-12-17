@@ -2835,8 +2835,9 @@ PATCHES += [
      "  static const Color redColor = Kit.coral;\n"
      "  static const Color hoverRedColor = Kit.coral;\n", "toolbar palette in kit tokens"),
     # upstream's white icons and labels would be white on white in the light look.
-    (T07_TOOLBAR, "const ColorFilter.mode(Colors.white, BlendMode.srcIn)", "ColorFilter.mode(Colors.white, BlendMode.srcIn)",
-     "toolbar icon colour not const"),
+    (T07_TOOLBAR, "                colorFilter:\n                    const ColorFilter.mode(Colors.white, BlendMode.srcIn),\n",
+     "                colorFilter:\n                    ColorFilter.mode(Kit.paper, BlendMode.srcIn),\n",
+     "toolbar display icon in the kit's text colour"),
     (T07_TOOLBAR, "ColorFilter.mode(Colors.white, BlendMode.srcIn)", "ColorFilter.mode(Kit.paper, BlendMode.srcIn)",
      "toolbar icons in the kit's text colour"),
     (T07_TOOLBAR, "                style: const TextStyle(\n                  color: Colors.black,\n",

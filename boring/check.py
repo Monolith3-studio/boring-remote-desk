@@ -1480,7 +1480,7 @@ def transfer_checks(c):
     # 1.9.2: _actions pairs it with Connect, which dials the same target.
     if home_kit.count("trailing: _actions(") != 2 or "_actions(() => _typedTarget(" not in home_kit \
             or ": _transferButton(target, key: transferKey);" not in home_kit \
-            or "tooltip: MacHome.transferFiles,\n            icon: const Icon(Icons.drive_file_move_outline, color: Kit.muted),\n" \
+            or "tooltip: MacHome.transferFiles,\n            icon: Icon(Icons.drive_file_move_outline, color: Kit.muted),\n" \
                "            onPressed: () => open(target()))" not in home_kit \
             or "void go() => widget.onConnect(target());" not in home_kit:
         why.append("a list or the Address box has no Transfer files")
