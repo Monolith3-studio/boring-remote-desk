@@ -66,7 +66,7 @@ class LinkBadge extends StatelessWidget {
     // Plain words, no box: nothing here can be pressed.
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: Kit.s3, vertical: Kit.s1),
-      child: Text(text, style: const TextStyle(color: Kit.muted, fontSize: 13)),
+      child: Text(text, style: TextStyle(color: Kit.muted, fontSize: 13)),
     );
   }
 }
@@ -211,7 +211,7 @@ class _Pick<T> extends StatelessWidget {
         tooltip: '',
         color: Kit.panel,
         shape: RoundedRectangleBorder(
-          side: const BorderSide(color: Kit.line),
+          side: BorderSide(color: Kit.line),
           borderRadius: BorderRadius.circular(Kit.radius),
         ),
         onSelected: onPick,
@@ -220,7 +220,7 @@ class _Pick<T> extends StatelessWidget {
             CheckedPopupMenuItem<T>(
               value: e.key,
               checked: e.key == current,
-              child: Text(e.value, style: const TextStyle(color: Kit.paper)),
+              child: Text(e.value, style: TextStyle(color: Kit.paper)),
             ),
         ],
         child: IgnorePointer(child: _Action(label, icon, () {})),

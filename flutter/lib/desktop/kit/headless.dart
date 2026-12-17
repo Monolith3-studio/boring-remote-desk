@@ -248,10 +248,10 @@ class _HeadlessAccessSectionState extends State<HeadlessAccessSection> {
             width: 24,
             height: 24,
             child: done
-                ? const Icon(Icons.check_circle, color: Kit.ok, semanticLabel: HeadlessWords.done)
+                ? Icon(Icons.check_circle, color: Kit.ok, semanticLabel: HeadlessWords.done)
                 : DecoratedBox(
                     decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Kit.muted)),
-                    child: Center(child: Text('$n', style: const TextStyle(fontSize: 12, color: Kit.muted))),
+                    child: Center(child: Text('$n', style: TextStyle(fontSize: 12, color: Kit.muted))),
                   ),
           ),
         ),

@@ -152,9 +152,9 @@ class _MacHomeState extends State<MacHome> {
     return TextButton(
       key: key,
       style: ButtonStyle(
-        foregroundColor: const WidgetStatePropertyAll(Kit.muted),
+        foregroundColor: WidgetStatePropertyAll(Kit.muted),
         side: WidgetStateProperty.resolveWith((states) =>
-            states.contains(WidgetState.focused) ? const BorderSide(color: Kit.paper, width: 2) : BorderSide.none),
+            states.contains(WidgetState.focused) ? BorderSide(color: Kit.paper, width: 2) : BorderSide.none),
       ),
       onPressed: () => open(target()),
       child: const Text(MacHome.transferFiles),
@@ -169,7 +169,7 @@ class _MacHomeState extends State<MacHome> {
         ? IconButton(
             key: transferKey,
             tooltip: MacHome.transferFiles,
-            icon: const Icon(Icons.drive_file_move_outline, color: Kit.muted),
+            icon: Icon(Icons.drive_file_move_outline, color: Kit.muted),
             onPressed: () => open(target()))
         : _transferButton(target, key: transferKey);
     void go() => widget.onConnect(target());
@@ -205,7 +205,7 @@ class _MacHomeState extends State<MacHome> {
             autofocus: true,
             decoration: InputDecoration(
               hintText: 'Name or Machine ID, like 123 456 789',
-              prefixIcon: const Icon(Icons.search, color: Kit.muted),
+              prefixIcon: Icon(Icons.search, color: Kit.muted),
               // boring-remote (v1.7 t29): Return is control, this is transfer, for the same target.
               suffixIcon: q.isEmpty
                   ? null
@@ -234,7 +234,7 @@ class _MacHomeState extends State<MacHome> {
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.lan_outlined),
                 title: Text(m.name),
-                subtitle: Text(m.ip, style: const TextStyle(color: Kit.muted)),
+                subtitle: Text(m.ip, style: TextStyle(color: Kit.muted)),
                 trailing: _actions(() => m.ip),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Kit.radius)),
                 hoverColor: Kit.glass,
@@ -283,7 +283,7 @@ class MachineIdConflictNotice extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(bottom: Kit.s4),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Icon(Icons.warning_amber_rounded, color: Kit.muted),
+          Icon(Icons.warning_amber_rounded, color: Kit.muted),
           const SizedBox(width: Kit.s2),
           Expanded(child: Text(machineIdConflictWords)),
         ]),
@@ -370,7 +370,7 @@ class _ServiceDownNoticeState extends State<ServiceDownNotice> {
     return Padding(
       padding: const EdgeInsets.only(bottom: Kit.s4),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Icon(Icons.warning_amber_rounded, color: Kit.muted),
+        Icon(Icons.warning_amber_rounded, color: Kit.muted),
         const SizedBox(width: Kit.s2),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

@@ -12,7 +12,7 @@ ThemeData kitLook(ThemeData base) {
   final round = RoundedRectangleBorder(borderRadius: BorderRadius.circular(Kit.radius));
   final edged = RoundedRectangleBorder(
     borderRadius: BorderRadius.circular(Kit.radius),
-    side: const BorderSide(color: Kit.line),
+    side: BorderSide(color: Kit.line),
   );
   const label = TextStyle(fontSize: 14, fontWeight: FontWeight.w600);
   final filled = ButtonStyle(
@@ -20,8 +20,8 @@ ThemeData kitLook(ThemeData base) {
         (s) => s.contains(WidgetState.disabled) ? Kit.glass : Kit.paper),
     foregroundColor: WidgetStateProperty.resolveWith(
         (s) => s.contains(WidgetState.disabled) ? Kit.muted : Kit.ink),
-    iconColor: const WidgetStatePropertyAll(Kit.ink),
-    overlayColor: const WidgetStatePropertyAll(Kit.line),
+    iconColor: WidgetStatePropertyAll(Kit.ink),
+    overlayColor: WidgetStatePropertyAll(Kit.line),
     elevation: const WidgetStatePropertyAll(0),
     shape: WidgetStatePropertyAll(round),
     textStyle: const WidgetStatePropertyAll(label),
@@ -33,7 +33,7 @@ ThemeData kitLook(ThemeData base) {
     splashFactory: NoSplash.splashFactory,
     cardColor: Kit.panel,
     dialogBackgroundColor: Kit.panel,
-    iconTheme: const IconThemeData(color: Kit.muted),
+    iconTheme: IconThemeData(color: Kit.muted),
     cardTheme: CardTheme(color: Kit.panel, surfaceTintColor: none, elevation: 0, shape: edged),
     dialogTheme: DialogTheme(
       backgroundColor: Kit.panel,
@@ -41,10 +41,10 @@ ThemeData kitLook(ThemeData base) {
       elevation: 8,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(Kit.radius * 1.6),
-        side: const BorderSide(color: Kit.line),
+        side: BorderSide(color: Kit.line),
       ),
-      titleTextStyle: const TextStyle(color: Kit.paper, fontSize: 18, fontWeight: FontWeight.w700),
-      contentTextStyle: const TextStyle(color: Kit.paper, fontSize: 15),
+      titleTextStyle: TextStyle(color: Kit.paper, fontSize: 18, fontWeight: FontWeight.w700),
+      contentTextStyle: TextStyle(color: Kit.paper, fontSize: 15),
     ),
     elevatedButtonTheme: ElevatedButtonThemeData(style: filled),
     filledButtonTheme: FilledButtonThemeData(style: filled),
@@ -53,7 +53,7 @@ ThemeData kitLook(ThemeData base) {
         foregroundColor: Kit.paper,
         disabledForegroundColor: Kit.muted,
         backgroundColor: none,
-        side: const BorderSide(color: Kit.line),
+        side: BorderSide(color: Kit.line),
         shape: round,
         textStyle: label,
       ),
@@ -63,8 +63,8 @@ ThemeData kitLook(ThemeData base) {
     ),
     checkboxTheme: CheckboxThemeData(
       fillColor: pick(Kit.paper, none),
-      checkColor: const WidgetStatePropertyAll(Kit.ink),
-      side: const BorderSide(color: Kit.muted, width: 1.5),
+      checkColor: WidgetStatePropertyAll(Kit.ink),
+      side: BorderSide(color: Kit.muted, width: 1.5),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
       splashRadius: 0,
     ),
@@ -75,26 +75,26 @@ ThemeData kitLook(ThemeData base) {
       trackOutlineColor: pick(Kit.paper, Kit.line),
       splashRadius: 0,
     ),
-    sliderTheme: const SliderThemeData(
+    sliderTheme: SliderThemeData(
       activeTrackColor: Kit.paper,
       inactiveTrackColor: Kit.line,
       thumbColor: Kit.paper,
       overlayColor: none,
     ),
-    progressIndicatorTheme: const ProgressIndicatorThemeData(
+    progressIndicatorTheme: ProgressIndicatorThemeData(
       color: Kit.paper,
       linearTrackColor: Kit.line,
       circularTrackColor: none,
     ),
     menuTheme: MenuThemeData(
       style: MenuStyle(
-        backgroundColor: const WidgetStatePropertyAll(Kit.panel),
+        backgroundColor: WidgetStatePropertyAll(Kit.panel),
         surfaceTintColor: const WidgetStatePropertyAll(none),
-        side: const WidgetStatePropertyAll(BorderSide(color: Kit.line)),
+        side: WidgetStatePropertyAll(BorderSide(color: Kit.line)),
         shape: WidgetStatePropertyAll(round),
       ),
     ),
-    menuBarTheme: const MenuBarThemeData(
+    menuBarTheme: MenuBarThemeData(
       style: MenuStyle(
         backgroundColor: WidgetStatePropertyAll(Kit.panel),
         surfaceTintColor: WidgetStatePropertyAll(none),
@@ -113,7 +113,7 @@ ThemeData kitLook(ThemeData base) {
       color: Kit.panel,
       surfaceTintColor: none,
       shape: edged,
-      textStyle: const TextStyle(color: Kit.paper, fontSize: 14),
+      textStyle: TextStyle(color: Kit.paper, fontSize: 14),
     ),
     tooltipTheme: TooltipThemeData(
       decoration: BoxDecoration(
@@ -121,17 +121,17 @@ ThemeData kitLook(ThemeData base) {
         border: Border.all(color: Kit.line),
         borderRadius: BorderRadius.circular(6),
       ),
-      textStyle: const TextStyle(color: Kit.paper, fontSize: 13),
+      textStyle: TextStyle(color: Kit.paper, fontSize: 13),
       waitDuration: const Duration(milliseconds: 600),
     ),
-    dividerTheme: const DividerThemeData(color: Kit.line, space: 1, thickness: 1),
-    tabBarTheme: const TabBarTheme(
+    dividerTheme: DividerThemeData(color: Kit.line, space: 1, thickness: 1),
+    tabBarTheme: TabBarTheme(
       labelColor: Kit.paper,
       unselectedLabelColor: Kit.muted,
       indicatorColor: Kit.coral,
       dividerColor: Kit.line,
     ),
-    scrollbarTheme: const ScrollbarThemeData(thumbColor: WidgetStatePropertyAll(Kit.line)),
+    scrollbarTheme: ScrollbarThemeData(thumbColor: WidgetStatePropertyAll(Kit.line)),
   );
 }
 
@@ -168,7 +168,7 @@ class KitSection extends StatelessWidget {
                 child: Row(children: [
                   Expanded(
                     child: Text(title,
-                        style: const TextStyle(color: Kit.paper, fontSize: 16, fontWeight: FontWeight.w700)),
+                        style: TextStyle(color: Kit.paper, fontSize: 16, fontWeight: FontWeight.w700)),
                   ),
                   ...trailing,
                 ]),
@@ -327,17 +327,17 @@ class KitMessage extends StatelessWidget {
               ],
               Expanded(
                 child: Text(title,
-                    style: const TextStyle(color: Kit.paper, fontSize: 18, fontWeight: FontWeight.w700)),
+                    style: TextStyle(color: Kit.paper, fontSize: 18, fontWeight: FontWeight.w700)),
               ),
             ]),
             if (body.isNotEmpty) ...[
               const SizedBox(height: Kit.s2),
-              Text(body, style: const TextStyle(color: Kit.paper, fontSize: 15, height: 1.35)),
+              Text(body, style: TextStyle(color: Kit.paper, fontSize: 15, height: 1.35)),
             ],
             if (next != null) ...[
               const SizedBox(height: Kit.s3),
               Text(next!,
-                  style: const TextStyle(color: Kit.paper, fontSize: 15, height: 1.35, fontWeight: FontWeight.w600)),
+                  style: TextStyle(color: Kit.paper, fontSize: 15, height: 1.35, fontWeight: FontWeight.w600)),
             ],
           ],
         ),

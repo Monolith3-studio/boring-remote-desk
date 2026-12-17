@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'appearance.dart';
 import 'kit.dart';
 import 'password.dart';
 
@@ -54,6 +55,10 @@ class SimpleSettings extends StatefulWidget {
   final bool checkUpdates;
   final void Function(bool on) onCheckUpdates;
 
+  /// Automatic, Light or Dark (1.9.3, kit/appearance.dart); null hides it.
+  final ThemeMode? appearance;
+  final void Function(ThemeMode mode)? onAppearance;
+
   /// Advanced entries, in order (all settings, Trusted Controllers, tabs vs windows...).
   final List<SettingsLink> advanced;
 
@@ -80,6 +85,8 @@ class SimpleSettings extends StatefulWidget {
     this.help,
     required this.checkUpdates,
     required this.onCheckUpdates,
+    this.appearance,
+    this.onAppearance,
     this.advanced = const [],
     this.onRunSetup,
     this.openUrl,
@@ -206,7 +213,7 @@ class _SimpleSettingsState extends State<SimpleSettings> {
           height: Kit.s6,
           child: _nameSaved
               ? Row(children: [
-                  const Icon(Icons.check_circle, size: 18, color: Kit.ok),
+                  Icon(Icons.check_circle, size: 18, color: Kit.ok),
                   const SizedBox(width: Kit.s1),
                   Text('Saved.', style: t.bodySmall),
                 ])
@@ -258,6 +265,14 @@ class _SimpleSettingsState extends State<SimpleSettings> {
           onChanged: widget.onCheckUpdates,
           contentPadding: EdgeInsets.zero,
         ),
+        if (widget.appearance != null) ...[
+          const SizedBox(height: Kit.s5),
+          Text('Appearance', style: t.titleMedium),
+          const SizedBox(height: Kit.s1),
+          Text("Automatic follows this ${KitWords.one}'s own light or dark setting.", style: t.bodySmall),
+          const SizedBox(height: Kit.s3),
+          AppearancePicker(mode: widget.appearance!, onPick: (m) => widget.onAppearance?.call(m)),
+        ],
         if (widget.waiting != null) ...[
           const SizedBox(height: Kit.s6),
           widget.waiting!,

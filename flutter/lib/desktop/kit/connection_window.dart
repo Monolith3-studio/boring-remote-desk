@@ -87,9 +87,9 @@ class ConnectedHeader extends StatelessWidget {
           width: 40,
           height: 40,
           alignment: Alignment.center,
-          decoration: const BoxDecoration(color: Kit.glass, shape: BoxShape.circle),
+          decoration: BoxDecoration(color: Kit.glass, shape: BoxShape.circle),
           child: Text(who.characters.first.toUpperCase(),
-              style: const TextStyle(color: Kit.paper, fontSize: 18, fontWeight: FontWeight.w700)),
+              style: TextStyle(color: Kit.paper, fontSize: 18, fontWeight: FontWeight.w700)),
         ),
         const SizedBox(width: Kit.s3),
         Expanded(
@@ -97,10 +97,10 @@ class ConnectedHeader extends StatelessWidget {
             Text(who,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Kit.paper, fontSize: 16, fontWeight: FontWeight.w700)),
-            Text(ConnectedWords.doing(kind), style: const TextStyle(color: Kit.muted, fontSize: 13)),
+                style: TextStyle(color: Kit.paper, fontSize: 16, fontWeight: FontWeight.w700)),
+            Text(ConnectedWords.doing(kind), style: TextStyle(color: Kit.muted, fontSize: 13)),
             Text(allowed && !ended ? '$status · ${_clock(connectedFor)}' : status,
-                style: const TextStyle(color: Kit.muted, fontSize: 13)),
+                style: TextStyle(color: Kit.muted, fontSize: 13)),
           ]),
         ),
         if (onChat != null)
@@ -135,7 +135,7 @@ class PermissionSwitches extends StatelessWidget {
         borderRadius: BorderRadius.circular(Kit.radius),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-        const Text(ConnectedWords.permissionsTitle, style: TextStyle(color: Kit.muted, fontSize: 13)),
+        Text(ConnectedWords.permissionsTitle, style: TextStyle(color: Kit.muted, fontSize: 13)),
         const SizedBox(height: Kit.s1),
         ConstrainedBox(
           constraints: const BoxConstraints(maxHeight: 224),
@@ -149,7 +149,7 @@ class PermissionSwitches extends StatelessWidget {
                       child: Text(words[e.key]!,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: Kit.paper, fontSize: 14)),
+                          style: TextStyle(color: Kit.paper, fontSize: 14)),
                     ),
                     Transform.scale(
                       scale: 0.75,
@@ -185,7 +185,7 @@ class CmButton extends StatelessWidget {
     final fg = primary ? Kit.ink : Kit.paper;
     final shape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(Kit.radius),
-      side: primary ? BorderSide.none : const BorderSide(color: Kit.line),
+      side: primary ? BorderSide.none : BorderSide(color: Kit.line),
     );
     return Padding(
       padding: const EdgeInsets.all(Kit.s1),

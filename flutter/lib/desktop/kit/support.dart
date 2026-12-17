@@ -122,7 +122,7 @@ class _CrashNoticeState extends State<CrashNotice> {
       padding: const EdgeInsets.symmetric(vertical: Kit.s2),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          const Icon(Icons.info_outline, color: Kit.muted),
+          Icon(Icons.info_outline, color: Kit.muted),
           const SizedBox(width: Kit.s2),
           const Expanded(child: Text(SupportWords.crashed)),
         ]),

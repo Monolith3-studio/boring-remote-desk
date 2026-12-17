@@ -26,23 +26,74 @@ class KitWords {
   static String cap(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
 }
 
+/// The kit's colours, once for each look. kit_contrast_test.dart holds both to the same contrast.
+class KitColors {
+  final Color ink; // page
+  final Color panel; // cards, sheet
+  final Color glass; // fields, hover
+  final Color line; // borders
+  final Color control; // a field's outline: 3:1 on the page, so it reads as a box to type in
+  final Color paper; // text
+  final Color muted; // secondary text
+  final Color ok; // done / allowed: Setup's green checks
+
+  const KitColors._({
+    required this.ink,
+    required this.panel,
+    required this.glass,
+    required this.line,
+    required this.control,
+    required this.paper,
+    required this.muted,
+    required this.ok,
+  });
+
+  static const light = KitColors._(
+    ink: Color(0xFFFFFFFF),
+    panel: Color(0xFFF6F6F6),
+    glass: Color(0xFFEFEFEF),
+    line: Color(0xFFC8C8C8),
+    control: Color(0xFF8A8A8A),
+    paper: Color(0xFF1A1A1A),
+    muted: Color(0xFF5C5C5C),
+    ok: Color(0xFF187A43),
+  );
+
+  static const dark = KitColors._(
+    ink: Color(0xFF1E1E1E),
+    panel: Color(0xFF2A2A2A),
+    glass: Color(0xFF363636),
+    line: Color(0xFF4A4A4A),
+    control: Color(0xFF8A8A8A),
+    paper: Color(0xFFF2F2F2),
+    muted: Color(0xFFB0B0B0),
+    ok: Color(0xFF4CC27F),
+  );
+}
+
 /// The Boring Remote kit: every colour, type and spacing token the v1.7 UI uses.
-/// 1.9.2 (owner): light, like the system's own windows. `ink` is the page and `paper` the text on it,
-/// so a filled button (paper under ink) is dark with light words.
+/// Light or dark, like the system's own windows (1.9.3). `ink` is the page and `paper` the text on it,
+/// so a filled button (paper under ink) is dark with light words, and the other way round in dark.
 /// Coral is for small marks only (cursor, selection): never text, never a fill under text. Focus is a dark
-/// outline (1.9.2): a coral one round a box looks like an error.
+/// outline (light in dark): a coral one round a box looks like an error.
 class Kit {
   Kit._();
 
-  static const Color ink = Color(0xFFFFFFFF); // page
-  static const Color panel = Color(0xFFF6F6F6); // cards, sheet
-  static const Color glass = Color(0xFFEFEFEF); // fields, hover
-  static const Color line = Color(0xFFC8C8C8); // borders
-  static const Color control = Color(0xFF8A8A8A); // a field's outline: 3:1 on the page, so it reads as a box to type in
-  static const Color paper = Color(0xFF1A1A1A); // text
-  static const Color muted = Color(0xFF5C5C5C); // secondary text
+  /// Which look is on (1.9.3). Set with the theme, before anything is drawn, and every open window
+  /// is drawn again when it changes (common.dart, boringSetLook). So a widget reads Kit.ink while it
+  /// builds and never keeps a colour.
+  static bool dark = false;
+  static KitColors get _c => dark ? KitColors.dark : KitColors.light;
+
+  static Color get ink => _c.ink;
+  static Color get panel => _c.panel;
+  static Color get glass => _c.glass;
+  static Color get line => _c.line;
+  static Color get control => _c.control;
+  static Color get paper => _c.paper;
+  static Color get muted => _c.muted;
+  static Color get ok => _c.ok;
   static const Color coral = Color(0xFFFF5949); // accent, non-text only
-  static const Color ok = Color(0xFF187A43); // done / allowed: Setup's green checks
 
   // The app uses the platform UI font (SF Pro on Mac, Segoe UI on Windows), 2026-11-02.
 
@@ -58,7 +109,7 @@ class Kit {
       RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(7)));
 
   /// A quiet action on its own line: its words start on the same left edge as the text above.
-  static final ButtonStyle link = TextButton.styleFrom(
+  static ButtonStyle get link => TextButton.styleFrom(
     foregroundColor: paper,
     padding: EdgeInsets.zero,
     minimumSize: const Size(0, 44),
@@ -81,18 +132,18 @@ class Kit {
   static ThemeData theme() {
     final base = ThemeData(
       useMaterial3: true,
-      brightness: Brightness.light,
+      brightness: dark ? Brightness.dark : Brightness.light,
     );
     final text = _systemSpacing(base.textTheme).apply(bodyColor: paper, displayColor: paper);
     final border = OutlineInputBorder(
       borderRadius: BorderRadius.circular(radius),
-      borderSide: const BorderSide(color: control),
+      borderSide: BorderSide(color: control),
     );
     return base.copyWith(
       scaffoldBackgroundColor: ink,
       canvasColor: ink,
       dividerColor: line,
-      colorScheme: const ColorScheme.light(
+      colorScheme: base.colorScheme.copyWith(
         primary: paper,
         onPrimary: ink,
         secondary: coral,
@@ -111,14 +162,14 @@ class Kit {
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: ink,
-        hintStyle: const TextStyle(color: muted),
+        hintStyle: TextStyle(color: muted),
         contentPadding: const EdgeInsets.symmetric(horizontal: s4, vertical: s4),
         border: border,
         enabledBorder: border,
-        focusedBorder: border.copyWith(borderSide: const BorderSide(color: paper, width: 2)),
+        focusedBorder: border.copyWith(borderSide: BorderSide(color: paper, width: 2)),
       ),
       textSelectionTheme: const TextSelectionThemeData(cursorColor: coral),
-      bottomSheetTheme: const BottomSheetThemeData(
+      bottomSheetTheme: BottomSheetThemeData(
         backgroundColor: panel,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(radius * 2))),
       ),
@@ -128,8 +179,8 @@ class Kit {
       filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(shape: buttonShape)),
       outlinedButtonTheme: OutlinedButtonThemeData(
           style: OutlinedButton.styleFrom(
-              shape: buttonShape, foregroundColor: paper, side: const BorderSide(color: line))),
-      listTileTheme: const ListTileThemeData(textColor: paper, iconColor: muted),
+              shape: buttonShape, foregroundColor: paper, side: BorderSide(color: line))),
+      listTileTheme: ListTileThemeData(textColor: paper, iconColor: muted),
     );
   }
 }

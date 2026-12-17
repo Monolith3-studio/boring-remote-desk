@@ -417,7 +417,7 @@ class _AccessSectionState extends State<AccessSection> with WidgetsBindingObserv
           ListTile(
             contentPadding: EdgeInsets.zero,
             dense: true,
-            leading: r[i] ? const Icon(Icons.check_circle, color: Kit.ok) : const Icon(Icons.circle_outlined, color: Kit.muted),
+            leading: r[i] ? Icon(Icons.check_circle, color: Kit.ok) : Icon(Icons.circle_outlined, color: Kit.muted),
             title: Text(checks[i].label),
             subtitle: Text(checks[i].why, style: t.bodySmall),
             trailing: r[i] ? null : OutlinedButton(onPressed: () => fix(checks[i]), child: const Text(AccessWords.fix)),

@@ -480,7 +480,7 @@ class _SetupFlowState extends State<SetupFlow> {
 
   /// A step's number, or its green check.
   Widget _mark(TextTheme t, SetupStep s, {bool open = false}) {
-    if (_isDone(s)) return const Icon(Icons.check_circle, size: 28, color: Kit.ok, semanticLabel: 'Done');
+    if (_isDone(s)) return Icon(Icons.check_circle, size: 28, color: Kit.ok, semanticLabel: 'Done');
     return Container(
       width: 26,
       height: 26,
@@ -665,7 +665,7 @@ class _SetupFlowState extends State<SetupFlow> {
         const SizedBox(height: Kit.s5),
         if (widget.readyChecks.isEmpty && widget.thisComputer == null)
           Row(children: [
-            const Icon(Icons.check_circle, color: Kit.ok),
+            Icon(Icons.check_circle, color: Kit.ok),
             const SizedBox(width: Kit.s2),
             Text(_copy('ready.ok')),
           ])
@@ -729,7 +729,7 @@ class _SwitchPicture extends StatelessWidget {
             child: Container(
               width: 18,
               height: 18,
-              decoration: const BoxDecoration(color: Kit.ink, shape: BoxShape.circle),
+              decoration: BoxDecoration(color: Kit.ink, shape: BoxShape.circle),
             ),
           ),
         ]),

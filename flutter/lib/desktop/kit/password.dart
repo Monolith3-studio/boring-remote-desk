@@ -187,7 +187,7 @@ class _UnattendedPasswordPanelState extends State<UnattendedPasswordPanel> {
         ? const <Widget>[]
         : [
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Icon(Icons.error_outline, size: 20, color: Kit.paper),
+              Icon(Icons.error_outline, size: 20, color: Kit.paper),
               const SizedBox(width: Kit.s2),
               Expanded(child: Text(_error!, style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w600))),
             ]),
@@ -304,7 +304,7 @@ class _UnattendedPasswordPanelState extends State<UnattendedPasswordPanel> {
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (_step == _Step.saved) ...[
             Row(children: [
-              const Icon(Icons.check_circle, color: Kit.ok),
+              Icon(Icons.check_circle, color: Kit.ok),
               const SizedBox(width: Kit.s2),
               Text(w['saved']!),
             ]),

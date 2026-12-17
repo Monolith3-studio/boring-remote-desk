@@ -68,8 +68,8 @@ class InstallScreen extends StatelessWidget {
         controlAffinity: ListTileControlAffinity.leading,
         contentPadding: EdgeInsets.zero,
         dense: true,
-        title: Text(label, style: const TextStyle(color: Kit.paper, fontSize: 15)),
-        subtitle: why == null ? null : Text(why, style: const TextStyle(color: Kit.muted, fontSize: 13)),
+        title: Text(label, style: TextStyle(color: Kit.paper, fontSize: 15)),
+        subtitle: why == null ? null : Text(why, style: TextStyle(color: Kit.muted, fontSize: 13)),
       );
 
   @override
@@ -82,12 +82,12 @@ class InstallScreen extends StatelessWidget {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 560),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text(InstallWords.title,
+            Text(InstallWords.title,
                 style: TextStyle(color: Kit.paper, fontSize: 24, fontWeight: FontWeight.w800)),
             const SizedBox(height: Kit.s2),
-            const Text(InstallWords.body, style: TextStyle(color: Kit.paper, fontSize: 15, height: 1.4)),
+            Text(InstallWords.body, style: TextStyle(color: Kit.paper, fontSize: 15, height: 1.4)),
             const SizedBox(height: Kit.s5),
-            const Text(InstallWords.where, style: TextStyle(color: Kit.muted, fontSize: 13)),
+            Text(InstallWords.where, style: TextStyle(color: Kit.muted, fontSize: 13)),
             const SizedBox(height: Kit.s2),
             Row(children: [
               Expanded(child: TextField(controller: path, readOnly: true)),
@@ -100,14 +100,14 @@ class InstallScreen extends StatelessWidget {
             _choice(InstallWords.printer, printer, onPrinter, InstallWords.printerWhy),
             const SizedBox(height: Kit.s4),
             Row(children: [
-              const Flexible(child: Text(InstallWords.licence, style: TextStyle(color: Kit.muted, fontSize: 13))),
+              Flexible(child: Text(InstallWords.licence, style: TextStyle(color: Kit.muted, fontSize: 13))),
               TextButton(onPressed: onLicence, child: const Text(InstallWords.readLicence)),
             ]),
             const SizedBox(height: Kit.s4),
             if (off) ...[
               const LinearProgressIndicator(),
               const SizedBox(height: Kit.s2),
-              const Text(InstallWords.installing, style: TextStyle(color: Kit.paper, fontSize: 15)),
+              Text(InstallWords.installing, style: TextStyle(color: Kit.paper, fontSize: 15)),
               const SizedBox(height: Kit.s4),
             ],
             Wrap(spacing: Kit.s2, runSpacing: Kit.s2, children: [

@@ -32,6 +32,8 @@ SimpleSettings settings({
   List<SettingsLink> advanced = const [],
   VoidCallback? onRunSetup,
   void Function(String)? openUrl,
+  ThemeMode? appearance,
+  void Function(ThemeMode)? onAppearance,
 }) =>
     SimpleSettings(
       macName: macName,
@@ -50,9 +52,22 @@ SimpleSettings settings({
       advanced: advanced,
       onRunSetup: onRunSetup,
       openUrl: openUrl,
+      appearance: appearance,
+      onAppearance: onAppearance,
     );
 
 void main() {
+  testWidgets('1.9.3: Appearance shows the three looks and reports a pick; left out, it is hidden', (tester) async {
+    tall(tester);
+    final got = <ThemeMode>[];
+    await tester.pumpWidget(host(settings(appearance: ThemeMode.system, onAppearance: got.add)));
+    expect(find.text('Appearance'), findsOneWidget);
+    await tester.tap(find.text('Dark'));
+    expect(got, [ThemeMode.dark]);
+    await tester.pumpWidget(host(settings()));
+    expect(find.text('Appearance'), findsNothing);
+  });
+
   testWidgets("shows this Mac's name and renames it", (tester) async {
     final got = <String>[];
     await tester.pumpWidget(host(settings(onRename: (n) async => got.add(n))));
