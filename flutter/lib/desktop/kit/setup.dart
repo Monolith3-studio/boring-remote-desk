@@ -1,14 +1,18 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import 'access.dart';
+import 'headless.dart';
 import 'kit.dart';
 import '../widgets/license_key_field.dart';
 import 'password.dart';
 import 'simple_settings.dart' show kDownloadUrl;
+
+export 'headless.dart' show kOptionEnableHeadless, fullDiskAccessGranted; // the home page wires Setup with these
 
 /// Local option set to 'Y' once Setup finishes (or is skipped through to the end).
 const kSetupDoneOption = 'boring-setup-done';
@@ -22,6 +26,18 @@ const kSetupStepOption = 'boring-setup-step';
 const kScreenRecordingPane = 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture';
 const kAccessibilityPane = 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility';
 const kInputMonitoringPane = 'x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent';
+
+/// 1.9.3: Remote Login's own sheet in General > Sharing, with its full disk access switch (the link
+/// macOS's own SharingIntents uses; checked on macOS 26.7: it opens the sheet, not just the list).
+const kRemoteLoginPane = 'x-apple.systempreferences:com.apple.Sharing-Settings.extension?Services_RemoteLogin';
+
+/// 1.9.3: Remote Login is on when this Mac answers on port 22. Needs no admin and no bridge.
+Future<bool> macRemoteLoginOn() => Socket.connect(InternetAddress.loopbackIPv4, 22, timeout: const Duration(seconds: 1))
+    .then((s) {
+      s.destroy();
+      return true;
+    })
+    .catchError((_) => false);
 
 /// The inbound app rule the MSI installs (res/msi CustomActions, named for people since v1.7 t17):
 /// any port, every network type, so it covers Direct Link (TCP 21118) and LAN Discovery (UDP 21119). v1.7 t12.
@@ -122,6 +138,31 @@ const setupCopy = <String, String>{
   'allow.waiting': "Waiting for that switch. This checks itself off once it's on.",
   'allow.skip.why': "If you skip, people who connect won't see this Mac's screen or be able to click anything. "
       'You can finish this later in Settings.',
+  // Headless access (1.9.3): on from Setup, the same switch as Settings > Security > Advanced
+  'headless': 'Let scripts reach this Mac',
+  'headless@windows': 'Let scripts reach this computer',
+  'headless.body': 'Your other computers can run commands and move files here from a script, with nothing on screen.',
+  'headless.button': 'Turn it on',
+  'headless.failed': "That didn't work. Click Turn it on again.",
+  'headless.skip.why': "If you skip, scripts can't reach this Mac. Everything else works. "
+      'You can turn it on later in Settings, under Security.',
+  'headless.skip.why@windows': "If you skip, scripts can't reach this computer. Everything else works. "
+      'You can turn it on later in Settings, under Security.',
+  'fullDisk': 'Let scripts reach your files',
+  'fullDisk.button': 'Open Full Disk Access',
+  'fullDisk.skip.why': "If you skip, scripts can't reach Documents, Desktop or Downloads. Everything else works.",
+  // Remote Login (1.9.3): SSH, so support can still reach this Mac if Boring Remote isn't running
+  'remoteLogin': 'Turn on Remote Login',
+  'remoteLogin.body': "Lets your support person fix this Mac even when Boring Remote isn't running. "
+      'Click the button. System Settings opens right on Remote Login.',
+  'remoteLogin.button': 'Open Remote Login',
+  'remoteLogin.1': '1. Turn on the “Remote Login” switch at the top.',
+  'remoteLogin.2': '2. Turn on “Allow full disk access for remote users”.',
+  'remoteLogin.3': '3. Click “Done”.',
+  'remoteLogin.waiting': "Waiting for Remote Login. This checks itself off once it's on.",
+  'remoteLogin.locked': "Switch won't turn on, or flips back off? Your IT team's tools are probably locking it. "
+      'Skip this step. Boring Remote covers everything without it.',
+  'remoteLogin.skip.why': "Boring Remote works the same. Support just can't get in another way if Boring Remote stops.",
   // Windows: the app rule (ticket 12)
   'reach': 'Let computers on this network connect',
   'reach.body': 'Windows blocks other computers until you say yes. Click Allow.',
@@ -163,7 +204,7 @@ enum SetupPlatform { mac, windows }
 
 /// The steps, in the order they're done. The service comes before the Mac's switches and the password:
 /// it's what serves a session and keeps the password.
-enum SetupStep { name, service, reach, screen, control, input, password, license }
+enum SetupStep { name, service, reach, screen, control, input, headless, fullDisk, remoteLogin, password, license }
 
 /// Setup (1.9.2): one list, top to bottom. The first step that isn't done is open; the rest are one line
 /// each. A step is checked off from what the computer says now, so one that's already on starts checked,
@@ -187,6 +228,17 @@ class SetupFlow extends StatefulWidget {
 
   /// The third switch (Input Monitoring); null leaves it off the list.
   final bool Function()? canMonitorInput;
+
+  /// 1.9.3: Headless access is on ([kOptionEnableHeadless] == 'Y'), and turning it on; null [turnOnHeadless]
+  /// leaves the step off the list.
+  final bool Function()? headlessOn;
+  final Future<void> Function()? turnOnHeadless;
+
+  /// 1.9.3 (Mac): Boring Remote has Full Disk Access ([fullDiskAccessGranted]); null leaves the step off.
+  final Future<bool> Function()? fullDiskAccess;
+
+  /// 1.9.3: Remote Login (SSH) is on ([macRemoteLoginOn]); null leaves the step off the list.
+  final Future<bool> Function()? remoteLoginOn;
   final void Function(String url) openPane;
   final Duration pollEvery;
 
@@ -247,6 +299,10 @@ class SetupFlow extends StatefulWidget {
     required this.onStep,
     required this.onDone,
     this.canMonitorInput,
+    this.remoteLoginOn,
+    this.headlessOn,
+    this.turnOnHeadless,
+    this.fullDiskAccess,
     this.switchesNow,
     this.clearSwitches,
     this.readyChecks = const [],
@@ -275,6 +331,11 @@ class _SetupFlowState extends State<SetupFlow> {
       SetupStep.screen,
       SetupStep.control,
       if (widget.canMonitorInput != null) SetupStep.input,
+    ],
+    if (widget.turnOnHeadless != null) SetupStep.headless,
+    if (widget.platform == SetupPlatform.mac) ...[
+      if (widget.fullDiskAccess != null) SetupStep.fullDisk,
+      if (widget.remoteLoginOn != null) SetupStep.remoteLogin,
     ],
     SetupStep.password,
     if (widget.checkLicense != null) SetupStep.license,
@@ -359,6 +420,15 @@ class _SetupFlowState extends State<SetupFlow> {
             };
     }
     final service = _steps.contains(SetupStep.service) && !_isDone(SetupStep.service) && await _serviceUp();
+    final headless = _steps.contains(SetupStep.headless) &&
+        !_isDone(SetupStep.headless) &&
+        (widget.headlessOn?.call() ?? false);
+    final disk = _steps.contains(SetupStep.fullDisk) &&
+        !_isDone(SetupStep.fullDisk) &&
+        await widget.fullDiskAccess!().catchError((_) => false);
+    final remote = _steps.contains(SetupStep.remoteLogin) &&
+        !_isDone(SetupStep.remoteLogin) &&
+        await widget.remoteLoginOn!().catchError((_) => false);
     final reach = _steps.contains(SetupStep.reach) &&
         !_isDone(SetupStep.reach) &&
         await widget.canBeReached().catchError((_) => false);
@@ -369,6 +439,9 @@ class _SetupFlowState extends State<SetupFlow> {
       _on = on;
       if (service) _done.add(SetupStep.service);
       if (reach) _done.add(SetupStep.reach);
+      if (remote) _done.add(SetupStep.remoteLogin);
+      if (headless) _done.add(SetupStep.headless);
+      if (disk) _done.add(SetupStep.fullDisk);
     });
     _moved();
   }
@@ -576,6 +649,11 @@ class _SetupFlowState extends State<SetupFlow> {
                 SetupStep.screen => _switchStep(t, s, kScreenRecordingPane, asksToQuit: true),
                 SetupStep.control => _switchStep(t, s, kAccessibilityPane),
                 SetupStep.input => _switchStep(t, s, kInputMonitoringPane, asksToQuit: true),
+                SetupStep.headless => _askStep(t, s,
+                    () => _do(s, widget.turnOnHeadless!, () async => widget.headlessOn?.call() ?? true), const []),
+                SetupStep.fullDisk => _switchStep(t, s, kFullDiskAccessPane, asksToQuit: true,
+                    why: 'fullDisk.skip.why'),
+                SetupStep.remoteLogin => _remoteLoginStep(t),
                 SetupStep.password => _passwordStep(t),
                 SetupStep.license => _licenseStep(t),
               },
@@ -611,7 +689,8 @@ class _SetupFlowState extends State<SetupFlow> {
         ..._skip(t, s, '${s.name}.skip.why'),
       ];
 
-  List<Widget> _switchStep(TextTheme t, SetupStep s, String pane, {bool asksToQuit = false}) {
+  List<Widget> _switchStep(TextTheme t, SetupStep s, String pane,
+      {bool asksToQuit = false, String why = 'allow.skip.why'}) {
     final clicked = _clicked == s;
     final clear = widget.clearSwitches;
     return [
@@ -632,11 +711,31 @@ class _SetupFlowState extends State<SetupFlow> {
         const SizedBox(height: Kit.s2),
         Text(_copy(n), style: t.bodySmall),
       ],
-      if (clicked && clear != null) ...[
+      if (clicked && clear != null && s != SetupStep.fullDisk) ...[
         const SizedBox(height: Kit.s4),
         SwitchesStuck(key: const ValueKey('switches-stuck'), clear: clear, onCleared: _cleared),
       ],
-      ..._skip(t, s, 'allow.skip.why'),
+      ..._skip(t, s, why),
+    ];
+  }
+
+  /// Remote Login: open its sheet, three things to turn on, checks itself off once port 22 answers.
+  /// Church IT's tools often lock the switch, so the way out is said right there.
+  List<Widget> _remoteLoginStep(TextTheme t) {
+    const s = SetupStep.remoteLogin;
+    return [
+      Text(_copy('remoteLogin.body')),
+      const SizedBox(height: Kit.s3),
+      FilledButton(onPressed: () => _openPane(s, kRemoteLoginPane), child: Text(_copy('remoteLogin.button'))),
+      const SizedBox(height: Kit.s3),
+      for (final n in ['remoteLogin.1', 'remoteLogin.2', 'remoteLogin.3']) ...[
+        Text(_copy(n)),
+        const SizedBox(height: Kit.s1),
+      ],
+      if (_clicked == s) ...[const SizedBox(height: Kit.s2), Text(_copy('remoteLogin.waiting'))],
+      const SizedBox(height: Kit.s2),
+      Text(_copy('remoteLogin.locked'), style: t.bodySmall),
+      ..._skip(t, s, 'remoteLogin.skip.why'),
     ];
   }
 

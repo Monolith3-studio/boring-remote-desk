@@ -866,7 +866,12 @@ def setup_checks(c):
         (home, "readyChecks: boringAccessChecks(),"),
         (kit, "const kSetupDownloadUrl = "),
         # 1.9.2: the background service is a step of its own, before the switches and the password.
-        (kit, "enum SetupStep { name, service, reach, screen, control, input, password, license }"),
+        (kit, "enum SetupStep { name, service, reach, screen, control, input, headless, fullDisk, remoteLogin, password, license }"),
+        (home, "turnOnHeadless: () => bind.mainSetOption(key: kOptionEnableHeadless, value: 'Y'),"),
+        (home, "fullDiskAccess: isMacOS ? fullDiskAccessGranted : null,"),
+        # 1.9.3: Remote Login (SSH), Mac only, skippable; checks off when port 22 answers.
+        (kit, "const kRemoteLoginPane = 'x-apple.systempreferences:com.apple.Sharing-Settings.extension?Services_RemoteLogin';"),
+        (home, "remoteLoginOn: isMacOS ? macRemoteLoginOn : null,"),
         (kit, "if ([AccessWords.on, AccessWords.running, AccessWords.listening].contains(c.label)) c"),
     ]
     missing = [n for text, n in hooks if n not in text]

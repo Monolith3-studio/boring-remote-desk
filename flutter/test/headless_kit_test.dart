@@ -170,7 +170,7 @@ void main() {
       expect(sshProbes, greaterThan(before.$2));
     });
 
-    testWidgets('Open Sharing opens the Sharing pane', (tester) async {
+    testWidgets('Open Remote Login opens its sheet', (tester) async {
       await tester.pumpWidget(app(mac(on: true)));
       await openAdvanced(tester);
       await tester.tap(find.text(HeadlessWords.openSharing));
@@ -513,8 +513,8 @@ void main() {
     });
   });
 
-  test('Open Sharing opens System Settings > General > Sharing', () {
-    expect(kSharingPane, 'x-apple.systempreferences:com.apple.Sharing-Settings.extension');
+  test('Open Remote Login opens its sheet in System Settings > General > Sharing', () {
+    expect(kSharingPane, 'x-apple.systempreferences:com.apple.Sharing-Settings.extension?Services_RemoteLogin');
   });
 
   group('the ssh Full Disk Access probe', () {

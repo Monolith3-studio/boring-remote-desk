@@ -6,6 +6,7 @@ import 'package:flutter_hbb/desktop/kit/access.dart';
 import 'package:flutter_hbb/desktop/kit/kit.dart';
 import 'package:flutter_hbb/desktop/kit/password.dart';
 import 'package:flutter_hbb/desktop/kit/setup.dart';
+import 'package:flutter_hbb/desktop/kit/headless.dart' show kFullDiskAccessPane;
 import 'package:flutter_hbb/desktop/kit/simple_settings.dart' show kDownloadUrl;
 import 'package:flutter_hbb/desktop/widgets/license_key_field.dart';
 
@@ -16,7 +17,7 @@ const kMade = 'river-lamp-stone-maple-ocean-42';
 
 /// A pretend computer: what is on, and what Setup did to it.
 class Fake {
-  bool service, screen, control, input, rule;
+  bool service, screen, control, input, rule, ssh = false, headless = false, disk = false;
   final opened = <String>[], names = <String>[], steps = <int>[], copied = <String>[];
   int fixes = 0, done = 0;
   bool fixWorks = true;
@@ -48,6 +49,8 @@ class Fake {
     Widget Function()? thisComputer,
     bool licenseSet = true,
     Future<String> Function(String key)? checkLicense,
+    bool remoteLogin = false,
+    bool scripts = false,
   }) =>
       SetupFlow(
         platform: platform,
@@ -57,6 +60,10 @@ class Fake {
         canSeeScreen: () => screen,
         canControl: () => control,
         canMonitorInput: () => input,
+        remoteLoginOn: remoteLogin ? () async => ssh : null,
+        headlessOn: () => headless,
+        turnOnHeadless: scripts ? () async => headless = true : null,
+        fullDiskAccess: scripts ? () async => disk : null,
         switchesNow: switchesNow,
         clearSwitches: clearSwitches,
         openPane: opened.add,
@@ -578,6 +585,108 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       await open(tester, ready().flow(nameSet: true, passwordSet: true));
       expect(find.byKey(SetupFlow.stepKey(SetupStep.license)), findsNothing);
+    });
+  });
+
+  group('Remote Login (1.9.3)', () {
+    Future<Fake> atRemoteLogin(WidgetTester tester, {SetupPlatform platform = SetupPlatform.mac}) async {
+      final mine = Fake.allOn();
+      await open(tester, mine.flow(platform: platform, nameSet: true, passwordSet: true, remoteLogin: true));
+      return mine;
+    }
+
+    testWidgets('comes after the Mac switches; Open Remote Login opens its own sheet', (tester) async {
+      final mine = await atRemoteLogin(tester);
+      expect(isOpen(SetupStep.remoteLogin), isTrue);
+      expect(find.text('6 of 7 done'), findsOneWidget);
+      for (final k in ['remoteLogin.1', 'remoteLogin.2', 'remoteLogin.3', 'remoteLogin.locked']) {
+        expect(find.text(w(k)), findsOneWidget, reason: k);
+      }
+      expect(find.text(w('remoteLogin.waiting')), findsNothing);
+      await tapText(tester, w('remoteLogin.button'));
+      expect(mine.opened, [kRemoteLoginPane]);
+      expect(find.text(w('remoteLogin.waiting')), findsOneWidget);
+      expect(isChecked(SetupStep.remoteLogin), isFalse); // clicking is not enough: port 22 has to answer
+    });
+
+    testWidgets('checks itself off once Remote Login is on', (tester) async {
+      final mine = await atRemoteLogin(tester);
+      mine.ssh = true;
+      await look(tester);
+      expect(isChecked(SetupStep.remoteLogin), isTrue);
+      expect(find.text(w('list.done')), findsOneWidget);
+    });
+
+    testWidgets('locked by IT: skip says what it costs, then moves on', (tester) async {
+      await atRemoteLogin(tester);
+      await tapText(tester, w('skip'));
+      expect(find.text(w('remoteLogin.skip.why')), findsOneWidget);
+      await tapText(tester, w('skip.confirm'));
+      expect(isOpen(SetupStep.remoteLogin), isFalse);
+      expect(find.text(w('list.skipped')), findsOneWidget);
+    });
+
+    testWidgets('not on Windows, and not when the home page leaves it out', (tester) async {
+      await atRemoteLogin(tester, platform: SetupPlatform.windows);
+      expect(find.byKey(SetupFlow.stepKey(SetupStep.remoteLogin)), findsNothing);
+      await open(tester, Fake.allOn().flow(nameSet: true, passwordSet: true));
+      expect(find.byKey(SetupFlow.stepKey(SetupStep.remoteLogin)), findsNothing);
+    });
+  });
+
+  group('Headless access and Full Disk Access (1.9.3)', () {
+    Future<Fake> atScripts(WidgetTester tester, {SetupPlatform platform = SetupPlatform.mac}) async {
+      final mine = Fake.allOn();
+      await open(tester, mine.flow(platform: platform, nameSet: true, passwordSet: true, remoteLogin: true, scripts: true));
+      return mine;
+    }
+
+    testWidgets('after the Mac switches: Headless, Full Disk Access, Remote Login, one click each', (tester) async {
+      final mine = await atScripts(tester);
+      expect(isOpen(SetupStep.headless), isTrue);
+      expect(find.text('6 of 9 done'), findsOneWidget);
+      await tapText(tester, w('headless.button'));
+      expect(mine.headless, isTrue);
+      expect(isChecked(SetupStep.headless), isTrue);
+      expect(isOpen(SetupStep.fullDisk), isTrue);
+      await tapText(tester, w('fullDisk.button'));
+      expect(mine.opened, [kFullDiskAccessPane]);
+      expect(isChecked(SetupStep.fullDisk), isFalse); // the switch has to be on
+      mine.disk = true;
+      await look(tester);
+      expect(isChecked(SetupStep.fullDisk), isTrue);
+      expect(isOpen(SetupStep.remoteLogin), isTrue);
+      mine.ssh = true;
+      await look(tester);
+      expect(find.text(w('list.done')), findsOneWidget);
+    });
+
+    testWidgets('already on: both start checked', (tester) async {
+      final mine = Fake.allOn()
+        ..headless = true
+        ..disk = true
+        ..ssh = true;
+      await open(tester, mine.flow(nameSet: true, passwordSet: true, remoteLogin: true, scripts: true));
+      expect(isChecked(SetupStep.headless), isTrue);
+      expect(isChecked(SetupStep.fullDisk), isTrue);
+      expect(find.text(w('list.done')), findsOneWidget);
+    });
+
+    testWidgets('skipping Full Disk Access says what it costs', (tester) async {
+      final mine = await atScripts(tester);
+      await tapText(tester, w('headless.button'));
+      await tapText(tester, w('skip'));
+      expect(find.text(w('fullDisk.skip.why')), findsOneWidget);
+      await tapText(tester, w('skip.confirm'));
+      expect(isOpen(SetupStep.remoteLogin), isTrue);
+      expect(mine.disk, isFalse);
+    });
+
+    testWidgets('Windows: Headless only', (tester) async {
+      await atScripts(tester, platform: SetupPlatform.windows);
+      expect(find.byKey(SetupFlow.stepKey(SetupStep.headless)), findsOneWidget);
+      expect(find.byKey(SetupFlow.stepKey(SetupStep.fullDisk)), findsNothing);
+      expect(find.byKey(SetupFlow.stepKey(SetupStep.remoteLogin)), findsNothing);
     });
   });
 }

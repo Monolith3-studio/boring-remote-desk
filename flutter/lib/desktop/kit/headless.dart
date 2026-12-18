@@ -27,9 +27,9 @@ Future<bool> fullDiskAccessGranted([String path = kFullDiskAccessProbe]) async {
   }
 }
 
-/// System Settings > General > Sharing. Remote Login's ⓘ there holds ssh's own Full Disk Access
-/// switch; the app's doesn't cover ssh.
-const kSharingPane = 'x-apple.systempreferences:com.apple.Sharing-Settings.extension';
+/// Remote Login's own sheet in System Settings > General > Sharing (1.9.3: straight to it, not the
+/// list). It holds ssh's own Full Disk Access switch; the app's doesn't cover ssh.
+const kSharingPane = 'x-apple.systempreferences:com.apple.Sharing-Settings.extension?Services_RemoteLogin';
 
 /// That switch puts sshd-keygen-wrapper in the system TCC database, allowed (2) when on.
 const kSshFullDiskAccessQuery = "select auth_value from access where service='kTCCServiceSystemPolicyAllFiles' "
@@ -82,9 +82,9 @@ class HeadlessWords {
   static const checkAgain = 'Check again';
   static const granted = 'Full Disk Access: granted.';
   static const notGranted = 'Full Disk Access: not granted yet.';
-  static const sshStep = 'Only if you use SSH. Boring Remote\'s Full Disk Access doesn\'t cover it. In Sharing, turn on “Remote Login”, '
-      'click ⓘ next to it, then turn on “Allow full disk access for remote users”.';
-  static const openSharing = 'Open Sharing';
+  static const sshStep = 'Only if you use SSH. Boring Remote\'s Full Disk Access doesn\'t cover it. Click Open Remote Login, turn on “Remote Login” at the top, '
+      'then turn on “Allow full disk access for remote users”.';
+  static const openSharing = 'Open Remote Login';
   static const sshOn = 'SSH Full Disk Access: granted.';
   static const sshNotOn = 'SSH Full Disk Access: not granted yet.';
   static const sshAfterFda = 'Do step 2 first. Until then, Boring Remote can\'t tell if this one is on.';
