@@ -25,6 +25,7 @@ void main() {
         expect(ratio(Kit.ok, surface), greaterThan(4.5)); // Setup says "On" in it
       }
       expect(ratio(Kit.control, Kit.ink), greaterThan(3)); // a field's outline
+      expect(ratio(Kit.control, Kit.panel), greaterThan(3)); // an off switch's outline, on a card too
       expect(ratio(Kit.paper, Kit.line), greaterThan(7)); // a selected row, a chat bubble
     });
   }

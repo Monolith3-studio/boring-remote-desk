@@ -72,7 +72,8 @@ ThemeData kitLook(ThemeData base) {
     switchTheme: SwitchThemeData(
       thumbColor: pick(Kit.ink, Kit.muted),
       trackColor: pick(Kit.paper, Kit.glass),
-      trackOutlineColor: pick(Kit.paper, Kit.line),
+      // Off: the field-outline grey, 3:1 on the page, so an off switch still reads as a switch in dark.
+      trackOutlineColor: pick(Kit.paper, Kit.control),
       splashRadius: 0,
     ),
     sliderTheme: SliderThemeData(
