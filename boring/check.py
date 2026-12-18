@@ -866,7 +866,7 @@ def setup_checks(c):
         (home, "readyChecks: boringAccessChecks(),"),
         (kit, "const kSetupDownloadUrl = "),
         # 1.9.2: the background service is a step of its own, before the switches and the password.
-        (kit, "enum SetupStep { name, service, reach, screen, control, input, password }"),
+        (kit, "enum SetupStep { name, service, reach, screen, control, input, password, license }"),
         (kit, "if ([AccessWords.on, AccessWords.running, AccessWords.listening].contains(c.label)) c"),
     ]
     missing = [n for text, n in hooks if n not in text]
