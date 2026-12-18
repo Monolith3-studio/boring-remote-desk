@@ -1503,12 +1503,17 @@ MAC_HOME_METHOD = (
     "          builder: (context, _) => MacHome(\n"
     "            macs: usedBefore(),\n"
     "            // 1.9.2: its Machine ID in big type and its password behind an eye.\n"
-    "            thisComputer: boringThisComputer(onSetPassword: DesktopTabPage.onAddSetting),\n"
+    "            // 1.9.3: only this card is held from someone connected in; the rest of Home is theirs to use.\n"
+    "            thisComputer: buildRemoteBlock(\n"
+    "                block: _boringCardBlock,\n"
+    "                mask: true,\n"
+    "                use: canBeBlocked,\n"
+    "                child: boringThisComputer(onSetPassword: DesktopTabPage.onAddSetting)),\n"
     "            lan: lanMacs.macs,\n"
     "            discover: () => bind.mainDiscover(),\n"
-    "            onConnect: (t) => connect(context, t),\n"
+    "            onConnect: (t) => _boringConnect(context, t),\n"
     "            // boring-remote (v1.7 t29): File Transfer alone, same dial and trust as a session.\n"
-    "            onTransferFiles: (t) => connect(context, t, isFileTransfer: true),\n"
+    "            onTransferFiles: (t) => _boringConnect(context, t, files: true),\n"
     "            notices: [\n"
     "              // 1.8.1: the background service down comes first, so a failing switch can't hide it.\n"
     "              ServiceDownNotice(isDown: boringServiceDown, start: boringStartService),\n"
@@ -1521,6 +1526,27 @@ MAC_HOME_METHOD = (
     "        ),\n"
     "      ),\n"
     "    );\n"
+    "  }\n\n"
+    "  // boring-remote 1.9.3 (daisy chain, 2026-12-17): connected in here, you can connect on from Home.\n"
+    "  // Home is no longer greyed while someone connected in moves the mouse: only this card, with this\n"
+    "  // computer's password, is held. Settings and Setup stay held as before.\n"
+    "  final _boringCardBlock = false.obs;\n\n"
+    "  /// True when the mouse is being moved by someone connected in from another computer (the same\n"
+    "  /// test upstream's window block uses).\n"
+    "  Future<bool> _boringRemoteDriven() async {\n"
+    "    final t0 = DateTime.now().millisecondsSinceEpoch;\n"
+    "    await bind.mainCheckMouseTime();\n"
+    "    await Future.delayed(const Duration(milliseconds: 120));\n"
+    "    return t0 - await bind.mainGetMouseTime() < 120;\n"
+    "  }\n\n"
+    "  /// Connect from Home. Clicked by someone connected in: they type that computer's password, so\n"
+    "  /// reaching this computer doesn't open the ones it remembers (base trust.rs TYPED_LOGIN_OPTION).\n"
+    "  Future<void> _boringConnect(BuildContext context, String t, {bool files = false}) async {\n"
+    "    if (await _boringRemoteDriven()) {\n"
+    "      await bind.mainSetLocalOption(\n"
+    "          key: 'boring-connect-typed', value: '${DateTime.now().millisecondsSinceEpoch ~/ 1000}');\n"
+    "    }\n"
+    "    if (context.mounted) connect(context, t, isFileTransfer: files);\n"
     "  }\n\n")
 PATCHES += [
     (HOME, "import 'package:flutter_hbb/consts.dart';\n",
@@ -1534,7 +1560,7 @@ PATCHES += [
      "Mac Home imports"),
     (HOME, "    super.build(context);\n",
      "    super.build(context);\n"
-     "    if (isMacOS) return _buildBlock(child: buildBoringHome(context));\n",
+     "    if (isMacOS) return buildBoringHome(context);\n",
      "Mac Home replaces the RustDesk home on Mac"),
     (HOME, "  Widget _buildBlock({required Widget child}) {\n",
      MAC_HOME_METHOD + "  Widget _buildBlock({required Widget child}) {\n",
@@ -2465,8 +2491,8 @@ T06_FOLDS = {
                                 "import 'package:flutter_hbb/desktop/kit/password.dart';\n"
                                 "import 'package:flutter_hbb/desktop/kit/setup.dart';\n"),
     (HOME, "Mac Home replaces the RustDesk home on Mac"): (
-        "    if (isMacOS) return _buildBlock(child: buildBoringHome(context));\n",
-        T06_FIRST_LAUNCH + "    if (isMacOS) return _buildBlock(child: buildBoringHome(context));\n"),
+        "    if (isMacOS) return buildBoringHome(context);\n",
+        T06_FIRST_LAUNCH + "    if (isMacOS) return buildBoringHome(context);\n"),
     (SETTINGS, "simple Settings wiring"): ("          advanced: [\n", T06_RUN_AGAIN + "          advanced: [\n"),
 }
 PATCHES += [
@@ -2494,7 +2520,7 @@ PATCHES += [
 # Direct Link 21118 and LAN Discovery 21119; Allow adds the same rule if it is missing. The kit
 # says "computer" for "this Mac" on Windows (KitWords, set once in main()).
 T12_GATES = [
-    "    if (isMacOS) return _buildBlock(child: buildBoringHome(context));\n",  # t01 Home
+    "    if (isMacOS) return buildBoringHome(context);\n",  # t01 Home
     "    if (isMacOS) bind.mainLoadRecentPeers(); // Mac Home lists recents\n",  # t01
     "    if (isMacOS) _boringSetup = setupNeeded(",  # t06 first launch
     "    if (isMacOS && _boringSetup) {\n",  # t06

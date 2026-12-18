@@ -1002,8 +1002,30 @@ pub async fn present_for(stream: &mut Stream, target: &str, ms: u64) -> ResultTy
     Ok(())
 }
 
+/// 1.9.3, daisy chain: Home writes this local option (Unix seconds) when the person clicking Connect is
+/// someone connected in from another computer. The next outgoing session then skips this computer's
+/// remembered password for that computer, so they type it: reaching one computer doesn't open the
+/// ones it remembers. Read once, then cleared (client.rs, LoginConfigHandler::initialize).
+pub const TYPED_LOGIN_OPTION: &str = "boring-connect-typed";
+
+/// The mark counts for two minutes: long enough to open the session window, short enough that a
+/// failed connect doesn't make the person at the computer type a password later.
+pub fn typed_login_due(stamp: &str, now: u64) -> bool {
+    stamp.trim().parse::<u64>().map_or(false, |t| t <= now && now - t <= 120)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn typed_login_mark_lasts_two_minutes() {
+        assert!(typed_login_due("1000", 1000));
+        assert!(typed_login_due("1000", 1120));
+        assert!(!typed_login_due("1000", 1121));
+        assert!(!typed_login_due("1001", 1000)); // from the future: not ours
+        assert!(!typed_login_due("", 1000));
+        assert!(!typed_login_due("soon", 1000));
+    }
+
     use super::*;
 
     async fn keyed_pair() -> (Stream, Stream) {

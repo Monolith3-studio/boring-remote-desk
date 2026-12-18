@@ -2686,6 +2686,17 @@ class RebrandSeam(unittest.TestCase):
                   "static const Color blueColor = MyTheme.button;")
         self.assert_check_fails("session toolbar and its More menus in the kit on Mac and Windows")
 
+    def test_a_session_connect_that_uses_the_remembered_password_fails_check(self):
+        self.rebrand()
+        self.edit("src/client.rs", "            self.config.password = Default::default();\n", "")
+        self.assert_check_fails("daisy chain: Home usable from a session, password card held, the next password typed")
+
+    def test_home_greyed_again_fails_check(self):
+        self.rebrand()
+        self.edit(rebrand.HOME, "if (isMacOS || isWindows) return buildBoringHome(context);",
+                  "if (isMacOS || isWindows) return _buildBlock(child: buildBoringHome(context));")
+        self.assert_check_fails("daisy chain: Home usable from a session, password card held, the next password typed")
+
     def test_a_look_that_never_reaches_the_kit_fails_check(self):
         self.rebrand()
         self.edit(rebrand.DART_COMMON, "    boringSetLook(mode); // boring-remote: 1.9.3, the kit follows\n", "")

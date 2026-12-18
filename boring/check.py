@@ -1470,9 +1470,10 @@ def transfer_checks(c):
     home_kit = c.read("flutter/lib/desktop/kit/mac_home.dart")
     method = fn_body(c.read(rebrand.HOME), "  Widget buildBoringHome(BuildContext context) {") or ""
     why = []
-    if "onTransferFiles: (t) => connect(context, t, isFileTransfer: true)," not in method:
+    if "onTransferFiles: (t) => _boringConnect(context, t, files: true)," not in method \
+            or "connect(context, t, isFileTransfer: files);" not in home_page_text(c):
         why.append("buildBoringHome does not open File Transfer alone")
-    if "onConnect: (t) => connect(context, t)," not in method:
+    if "onConnect: (t) => _boringConnect(context, t)," not in method:
         why.append("a row no longer means control")
     if "transferFiles = 'Transfer files'" not in home_kit:
         why.append("the button lost its words")
@@ -1699,7 +1700,7 @@ def home_checks(c):
     kit = c.read("flutter/lib/desktop/kit/tailscale.dart")
     settings = fn_body(c.read(rebrand.SETTINGS), "  Widget buildBoringSettings(BuildContext context) {") or ""
     why = []
-    if "MacHome(" not in home or "thisComputer: boringThisComputer(" not in home or "serverId" in home:
+    if "MacHome(" not in home or "child: boringThisComputer(onSetPassword:" not in home or "serverId" in home:
         why.append("Home doesn't open with this computer's card")
     if "showTailscaleSheet(this.context)" not in settings or "address = thisTailscaleAddress}" not in kit:
         why.append("Settings doesn't open the Tailscale steps with this computer's own address")
@@ -1941,6 +1942,28 @@ LOOK_KIT = ("flutter/lib/desktop/kit/kit_look.dart", "flutter/lib/desktop/kit/co
             "flutter/lib/desktop/kit/install.dart")
 LOOK_OFF_KIT = re.compile(r"MyTheme\.\w+|Colors\.(?!transparent\b)\w+|Color\(0x[0-9A-Fa-f]+\)")
 LOOK_CORAL_TEXT = re.compile(r"(?:TextStyle\(" + ARGS + r"|(?:foreground|label)Color: (?:const )?)Kit\.coral\b")
+
+
+def home_page_text(c):
+    return c.read(rebrand.HOME)
+
+
+def daisy_checks(c):
+    """1.9.3: connected in, you can connect on from Home; the password card stays held, and a
+    Connect clicked from a session never uses the remembered password."""
+    home = c.read(rebrand.HOME)
+    client = c.read("src/client.rs")
+    missing = [n for text, n in [
+        (home, "if (isMacOS || isWindows) return buildBoringHome(context);"),
+        (home, "block: _boringCardBlock,"),
+        (home, "onConnect: (t) => _boringConnect(context, t),"),
+        (home, "key: 'boring-connect-typed'"),
+        (client, "self.typed_only = !mark.is_empty() && base::trust::typed_login_due(&mark, now);"),
+        (client, "self.config.password = Default::default();"),
+        (client, "} else if !password0.is_empty() && !self.typed_only {"),
+    ] if n not in text]
+    c.fact("daisy chain: Home usable from a session, password card held, the next password typed",
+           not missing, "; ".join(missing))
 
 
 def look_checks(c):
@@ -3374,7 +3397,7 @@ def run_checks(root):
         ("src/core_main.rs", '"--boring-verify-package"'),
         (rebrand.HOME, "bind.mainInstallUpdate()"),
         (rebrand.HOME, "setKey: (k) => bind.mainSetLicenseKey(key: k),"),  # ticket 15
-        (rebrand.HOME, "if (isMacOS || isWindows) return _buildBlock(child: buildBoringHome(context));"),  # v1.7 t01/t12
+        (rebrand.HOME, "if (isMacOS || isWindows) return buildBoringHome(context);"),  # v1.7 t01/t12
         (rebrand.HOME, "MacHome("), (rebrand.HOME, "Kit.theme()"),
         (rebrand.HOME, "lan: lanMacs.macs,"), (rebrand.HOME, "discover: () => bind.mainDiscover(),"),  # v1.7 t02
         ("libs/base/src/lan.rs", f'DEVICE_NAME_OPTION: &str = "{rebrand.BORING_MAC_NAME_OPTION}";'),
@@ -3457,6 +3480,7 @@ def run_checks(root):
     connect_checks(c)
     transfer_checks(c)  # v1.7 t29
     look_checks(c)  # v1.7 review: nothing left in the RustDesk look
+    daisy_checks(c)  # 1.9.3: connect on from a session
     direct_first_checks(c)
 
     headless_checks(c)  # 1.9.0, ADR 0006
