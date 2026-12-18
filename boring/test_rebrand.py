@@ -338,7 +338,7 @@ class RebrandSeam(unittest.TestCase):
 
     def test_home_transfer_opening_a_session_fails_check(self):
         self.rebrand()
-        self.edit(rebrand.HOME, "connect(context, t, isFileTransfer: true)", "connect(context, t)")
+        self.edit(rebrand.HOME, "connect(context, t, isFileTransfer: files)", "connect(context, t)")
         self.assert_check_fails(check.TRANSFER_HOME)
 
     def test_a_list_without_the_button_fails_check(self):
