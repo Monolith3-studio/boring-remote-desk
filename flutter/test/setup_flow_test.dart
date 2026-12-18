@@ -7,6 +7,7 @@ import 'package:flutter_hbb/desktop/kit/kit.dart';
 import 'package:flutter_hbb/desktop/kit/password.dart';
 import 'package:flutter_hbb/desktop/kit/setup.dart';
 import 'package:flutter_hbb/desktop/kit/simple_settings.dart' show kDownloadUrl;
+import 'package:flutter_hbb/desktop/widgets/license_key_field.dart';
 
 Widget host(Widget w) => MaterialApp(theme: Kit.theme(), home: Scaffold(body: w));
 
@@ -45,6 +46,8 @@ class Fake {
     Future<MacAccess?> Function()? switchesNow,
     Future<bool> Function()? clearSwitches,
     Widget Function()? thisComputer,
+    bool licenseSet = true,
+    Future<String> Function(String key)? checkLicense,
   }) =>
       SetupFlow(
         platform: platform,
@@ -70,6 +73,8 @@ class Fake {
         onStep: steps.add,
         onDone: () => done++,
         copyText: (t) async => copied.add(t),
+        licenseSet: licenseSet,
+        checkLicense: checkLicense,
       );
 }
 
@@ -519,6 +524,60 @@ void main() {
     test('the download link is the one place the other computer gets the app', () {
       expect(kSetupDownloadUrl, 'https://theboringremote.com/download');
       expect(kSetupDownloadUrl, kDownloadUrl, reason: 'Setup and Settings give one link');
+    });
+  });
+
+  group('license key (1.9.3)', () {
+    Fake ready() => Fake(service: true, screen: true, control: true, input: true);
+
+    testWidgets('the last step: typed any way, it is cleaned up, checked, and checks itself off', (tester) async {
+      final sent = <String>[];
+      final mine = ready();
+      await open(tester, mine.flow(nameSet: true, passwordSet: true, licenseSet: false, checkLicense: (k) async {
+        sent.add(k);
+        return 'valid';
+      }));
+      expect(isOpen(SetupStep.license), isTrue);
+      await tester.enterText(find.byKey(SetupFlow.licenseKey), ' bll 7k2m-qp4r_x9zt ');
+      await tapText(tester, w('license.button'));
+      expect(sent, ['BLL-7K2M-QP4R-X9ZT']);
+      expect(isChecked(SetupStep.license), isTrue);
+      expect(find.text(w('list.done')), findsOneWidget);
+    });
+
+    testWidgets('a key the store does not know says so and stays open', (tester) async {
+      final mine = ready();
+      await open(tester, mine.flow(nameSet: true, passwordSet: true, licenseSet: false, checkLicense: (_) async => 'unknown'));
+      await tester.enterText(find.byKey(SetupFlow.licenseKey), 'BLL-0000-0000-0000');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(find.text(kLicenseKeyStatusText['unknown']!), findsOneWidget);
+      expect(isOpen(SetupStep.license), isTrue);
+    });
+
+    testWidgets('no internet: the key is saved, so the step is done', (tester) async {
+      final mine = ready();
+      await open(tester, mine.flow(nameSet: true, passwordSet: true, licenseSet: false, checkLicense: (_) async => 'network'));
+      await tester.enterText(find.byKey(SetupFlow.licenseKey), 'BLL-0000-0000-0000');
+      await tapText(tester, w('license.button'));
+      expect(isChecked(SetupStep.license), isTrue);
+    });
+
+    testWidgets('it can be skipped, and saying what that costs comes first', (tester) async {
+      final mine = ready();
+      await open(tester, mine.flow(nameSet: true, passwordSet: true, licenseSet: false, checkLicense: (_) async => 'valid'));
+      await tapText(tester, w('skip'));
+      expect(find.text(w('license.skip.why')), findsOneWidget);
+      await tapText(tester, w('skip.confirm'));
+      expect(isOpen(SetupStep.license), isFalse);
+    });
+
+    testWidgets('a key already saved starts checked; no check callback, no step', (tester) async {
+      await open(tester, ready().flow(nameSet: true, passwordSet: true, licenseSet: true, checkLicense: (_) async => 'valid'));
+      expect(isChecked(SetupStep.license), isTrue);
+      await tester.pumpWidget(const SizedBox());
+      await open(tester, ready().flow(nameSet: true, passwordSet: true));
+      expect(find.byKey(SetupFlow.stepKey(SetupStep.license)), findsNothing);
     });
   });
 }

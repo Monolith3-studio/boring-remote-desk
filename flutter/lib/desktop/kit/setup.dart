@@ -6,6 +6,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 
 import 'access.dart';
 import 'kit.dart';
+import '../widgets/license_key_field.dart';
 import 'password.dart';
 import 'simple_settings.dart' show kDownloadUrl;
 
@@ -134,6 +135,12 @@ const setupCopy = <String, String>{
   'password': 'Set a Boring Remote password',
   'password.body': "You'll type it on your other computer. It's not your Mac login password.",
   'password.body@windows': "You'll type it on your other computer. It's not your Windows password.",
+  // License key (1.9.3): last, skippable; capitals and dashes don't matter (normalizeLicenseKey)
+  'license': 'Add your license key',
+  'license.body': "It's in your purchase email. Paste it or type it, capitals and dashes don't matter.",
+  'license.hint': 'BLL-XXXX-XXXX-XXXX',
+  'license.button': 'Check key',
+  'license.skip.why': "Boring Remote works without it, but it can't install updates. You can add it later in Settings.",
   'password.skip.why': 'If you skip, someone has to be at this Mac to click Allow every time. '
       'You can set it later in Settings.',
   'password.skip.why@windows': 'If you skip, someone has to be at this computer to click Allow every time. '
@@ -156,7 +163,7 @@ enum SetupPlatform { mac, windows }
 
 /// The steps, in the order they're done. The service comes before the Mac's switches and the password:
 /// it's what serves a session and keeps the password.
-enum SetupStep { name, service, reach, screen, control, input, password }
+enum SetupStep { name, service, reach, screen, control, input, password, license }
 
 /// Setup (1.9.2): one list, top to bottom. The first step that isn't done is open; the rest are one line
 /// each. A step is checked off from what the computer says now, so one that's already on starts checked,
@@ -165,6 +172,7 @@ enum SetupStep { name, service, reach, screen, control, input, password }
 class SetupFlow extends StatefulWidget {
   static const nameKey = Key('setup-name');
   static Key stepKey(SetupStep s) => Key('setup-step-${s.name}');
+  static const licenseKey = Key('setup-license');
 
   final SetupPlatform platform;
 
@@ -216,6 +224,11 @@ class SetupFlow extends StatefulWidget {
   final Widget Function()? thisComputer;
   final Future<void> Function(String text) copyText;
 
+  /// 1.9.3: a License key is saved already. [checkLicense] saves the key it's given, asks the store,
+  /// and returns the status word (license_key_field.dart); null leaves the step off the list.
+  final bool licenseSet;
+  final Future<String> Function(String key)? checkLicense;
+
   const SetupFlow({
     super.key,
     this.platform = SetupPlatform.mac,
@@ -239,6 +252,8 @@ class SetupFlow extends StatefulWidget {
     this.readyChecks = const [],
     this.thisComputer,
     this.copyText = _clipboard,
+    this.licenseSet = false,
+    this.checkLicense,
   });
 
   static Future<void> _clipboard(String text) => Clipboard.setData(ClipboardData(text: text));
@@ -262,6 +277,7 @@ class _SetupFlowState extends State<SetupFlow> {
       if (widget.canMonitorInput != null) SetupStep.input,
     ],
     SetupStep.password,
+    if (widget.checkLicense != null) SetupStep.license,
   ];
 
   /// Checked off for good this time round. The service and the rule stay checked once seen on: turning a
@@ -269,12 +285,15 @@ class _SetupFlowState extends State<SetupFlow> {
   late final Set<SetupStep> _done = {
     if (widget.nameSet) SetupStep.name,
     if (widget.passwordSet) SetupStep.password,
+    if (widget.licenseSet) SetupStep.license,
   };
 
   /// The Mac's switches on right now: these do un-check if one goes off.
   Set<SetupStep> _on = {};
   final Set<SetupStep> _skipped = {};
   final _name = TextEditingController();
+  final _key = TextEditingController();
+  String? _keyStatus;
   final _open = GlobalKey(); // the open step, to scroll to
   SetupStep? _clicked; // its button was clicked: what to do if it isn't working shows from then on
   SetupStep? _skipping, _was;
@@ -306,6 +325,7 @@ class _SetupFlowState extends State<SetupFlow> {
   void dispose() {
     _poll?.cancel();
     _name.dispose();
+    _key.dispose();
     super.dispose();
   }
 
@@ -557,6 +577,7 @@ class _SetupFlowState extends State<SetupFlow> {
                 SetupStep.control => _switchStep(t, s, kAccessibilityPane),
                 SetupStep.input => _switchStep(t, s, kInputMonitoringPane, asksToQuit: true),
                 SetupStep.password => _passwordStep(t),
+                SetupStep.license => _licenseStep(t),
               },
             ]),
           ),
@@ -634,6 +655,45 @@ class _SetupFlowState extends State<SetupFlow> {
           onSaved: () => _check(SetupStep.password),
         ),
         if (!_made) ..._skip(t, SetupStep.password, 'password.skip.why'),
+      ];
+
+  Future<void> _checkKey() async {
+    final key = normalizeLicenseKey(_key.text);
+    if (key.isEmpty) return;
+    setState(() {
+      _key.text = key;
+      _busy = true;
+      _keyStatus = null;
+    });
+    final status = await widget.checkLicense!(key).catchError((_) => 'network');
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _keyStatus = status;
+    });
+    // Good, or saved and the store can't be reached right now: either way the key is in.
+    if (status == 'valid' || status == 'network') _check(SetupStep.license);
+  }
+
+  List<Widget> _licenseStep(TextTheme t) => [
+        Text(_copy('license.body')),
+        const SizedBox(height: Kit.s3),
+        TextField(
+          key: SetupFlow.licenseKey,
+          controller: _key,
+          autofocus: true,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: InputDecoration(hintText: _copy('license.hint')),
+          onSubmitted: (_) => _checkKey(),
+        ),
+        if (_keyStatus != null && kLicenseKeyStatusText[_keyStatus] != null) ...[
+          const SizedBox(height: Kit.s2),
+          Text(kLicenseKeyStatusText[_keyStatus]!),
+        ],
+        const SizedBox(height: Kit.s3),
+        FilledButton(onPressed: _busy ? null : _checkKey, child: Text(_copy('license.button'))),
+        ..._skip(t, SetupStep.license, 'license.skip.why'),
       ];
 
   /// Skip is a link; it only skips after the person has read what skipping costs.
