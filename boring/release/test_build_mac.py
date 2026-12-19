@@ -150,6 +150,17 @@ class DryRun(unittest.TestCase):
         self.assertNotIn("GiB free for the build", free(20))
         self.assertIn("20 GiB free for the build (have 19)", free(19))
 
+    def test_the_smoke_test_never_touches_this_macs_boring_remote(self):
+        # 2026-12-17: a smoke test sharing the real HOME replaced the Studio's ID and key, and a test copy
+        # on :21118 got its throwaway identity trusted by another computer on the network.
+        self.assertIn("launch BoringRemote (own HOME, Direct Link on a free port)", self.plan("v1.8.0"))
+        text = SCRIPT.read_text()
+        self.assertIn('HOME="$home" "$APP/Contents/MacOS/BoringRemote" &', text)
+        self.assertIn("direct-access-port = ", text)
+        self.assertNotIn("21118", text)
+        self.assertNotIn('pkill -f "/Applications', text)
+        self.assertIn('pkill -f "$APP/Contents/MacOS/"', text)
+
     def test_never_publishes_or_uses_finder_scripting(self):
         text = SCRIPT.read_text()
         self.assertNotRegex(text, r"gh release|curl|wrangler|scp |rsync|osascript|tell application")

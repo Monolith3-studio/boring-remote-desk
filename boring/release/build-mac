@@ -174,12 +174,25 @@ smoke_test() {
     || die "bundle id is not io.boringlabs.remote.agent"
   echo "+ $APP/Contents/MacOS/BoringRemote --version (must print $VER)"
   $DRY || [ "$("$APP/Contents/MacOS/BoringRemote" --version)" = "$VER" ] || die "--version is not $VER"
-  echo "+ launch BoringRemote, still running after 20s"
+  # A build is not this Mac's Boring Remote: it runs with a HOME of its own, so it never reads or
+  # rewrites the installed app's ID, key or password (2026-12-17 it replaced the Studio's), and its
+  # Direct Link on a free port, so no computer on the network trusts a throwaway identity on the real port.
+  echo "+ launch BoringRemote (own HOME, Direct Link on a free port), still running after 20s"
   if ! $DRY; then
-    "$APP/Contents/MacOS/BoringRemote" & local pid=$!
+    local home port pid
+    home="$(mktemp -d "${TMPDIR:-/tmp}/boring-smoke.XXXXXX")"
+    port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
+    mkdir -p "$home/Library/Preferences/io.boringlabs.BoringRemote"
+    printf "[options]\ndirect-access-port = '%s'\n" "$port" \
+      > "$home/Library/Preferences/io.boringlabs.BoringRemote/BoringRemote2.toml"
+    HOME="$home" "$APP/Contents/MacOS/BoringRemote" & pid=$!
     sleep 20
     kill -0 "$pid" || die "BoringRemote exited within 20s"
-    kill "$pid"
+    # Everything this build started, children too (a --server it spawned outlived the app once).
+    pkill -f "$APP/Contents/MacOS/" || true
+    sleep 1
+    ! pgrep -f "$APP/Contents/MacOS/" >/dev/null || die "the smoke test left this build running"
+    rm -rf "$home"
   fi
   run mkdir -p "$OUT"
   run ditto -c -k --keepParent "$APP" "$OUT/$ZIP"
