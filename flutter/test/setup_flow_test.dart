@@ -18,6 +18,7 @@ const kMade = 'river-lamp-stone-maple-ocean-42';
 /// A pretend computer: what is on, and what Setup did to it.
 class Fake {
   bool service, screen, control, input, rule, ssh = false, headless = false, disk = false;
+  bool? chose;
   final opened = <String>[], names = <String>[], steps = <int>[], copied = <String>[];
   int fixes = 0, done = 0;
   bool fixWorks = true;
@@ -51,6 +52,8 @@ class Fake {
     Future<String> Function(String key)? checkLicense,
     bool remoteLogin = false,
     bool scripts = false,
+    bool ask = false,
+    bool? full,
   }) =>
       SetupFlow(
         platform: platform,
@@ -64,6 +67,8 @@ class Fake {
         headlessOn: () => headless,
         turnOnHeadless: scripts ? () async => headless = true : null,
         fullDiskAccess: scripts ? () async => disk : null,
+        fullAccess: full,
+        onFullAccess: ask ? (f) async => chose = f : null,
         switchesNow: switchesNow,
         clearSwitches: clearSwitches,
         openPane: opened.add,
@@ -688,6 +693,62 @@ void main() {
       expect(find.byKey(SetupFlow.stepKey(SetupStep.headless)), findsOneWidget);
       expect(find.byKey(SetupFlow.stepKey(SetupStep.fullDisk)), findsNothing);
       expect(find.byKey(SetupFlow.stepKey(SetupStep.remoteLogin)), findsNothing);
+    });
+  });
+
+  group('Everything, or just screen and control (1.9.3)', () {
+    SetupFlow asked(Fake f, {bool? full, SetupPlatform platform = SetupPlatform.mac}) =>
+        f.flow(platform: platform, nameSet: true, passwordSet: true, remoteLogin: true, scripts: true, ask: true, full: full);
+
+    testWidgets('asked right after the name; Everything walks every switch, Headless included', (tester) async {
+      final mine = Fake(service: true);
+      await open(tester, asked(mine));
+      expect(isOpen(SetupStep.scope), isTrue);
+      expect(find.text(w('scope.full.why')), findsOneWidget);
+      await tapText(tester, w('scope.full'));
+      expect(mine.chose, isTrue);
+      expect(isOpen(SetupStep.screen), isTrue);
+      for (final s in [SetupStep.headless, SetupStep.fullDisk, SetupStep.remoteLogin]) {
+        expect(find.byKey(SetupFlow.stepKey(s)), findsOneWidget, reason: '$s');
+      }
+      mine
+        ..screen = true
+        ..control = true
+        ..input = true;
+      await look(tester);
+      await tapText(tester, w('headless.button'));
+      expect(mine.headless, isTrue);
+      expect(isOpen(SetupStep.fullDisk), isTrue);
+    });
+
+    testWidgets('Just screen and control leaves scripts, files and Remote Login off the list', (tester) async {
+      final mine = Fake(service: true);
+      await open(tester, asked(mine));
+      await tapText(tester, w('scope.basic'));
+      expect(mine.chose, isFalse);
+      for (final s in [SetupStep.headless, SetupStep.fullDisk, SetupStep.remoteLogin]) {
+        expect(find.byKey(SetupFlow.stepKey(s)), findsNothing, reason: '$s');
+      }
+      mine
+        ..screen = true
+        ..control = true
+        ..input = true;
+      await look(tester);
+      expect(find.text(w('list.done')), findsOneWidget);
+      expect(mine.headless, isFalse);
+    });
+
+    testWidgets('a choice already made is kept (Quit & Reopen)', (tester) async {
+      await open(tester, asked(Fake(service: true), full: false));
+      expect(isChecked(SetupStep.scope), isTrue);
+      expect(find.byKey(SetupFlow.stepKey(SetupStep.headless)), findsNothing);
+      expect(isOpen(SetupStep.screen), isTrue);
+    });
+
+    test('the saved option reads Y, N or not asked', () {
+      expect(setupFullChoice('Y'), isTrue);
+      expect(setupFullChoice('N'), isFalse);
+      expect(setupFullChoice(''), isNull);
     });
   });
 }

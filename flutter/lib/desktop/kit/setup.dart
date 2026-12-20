@@ -87,6 +87,11 @@ const kSetupDownloadUrl = kDownloadUrl;
 /// Disk Access) and Remote Login, so a computer that finished Setup before ('Y') opens it once more after the
 /// update: the steps already on start checked, and only the new ones are left open.
 const kSetupDoneValue = '1.9.3';
+
+/// Local option (1.9.3): what Setup was asked to turn on: 'Y' everything, 'N' just screen and control,
+/// unset not asked yet. Kept so a "Quit & Reopen" comes back to the same list.
+const kSetupFullOption = 'boring-setup-full';
+bool? setupFullChoice(String option) => option == 'Y' ? true : option == 'N' ? false : null;
 bool setupNeeded(String doneOption) => doneOption != kSetupDoneValue;
 
 /// Every word a buyer reads in Setup, in one place, for review (ticket 15, humanizer).
@@ -115,6 +120,15 @@ const setupCopy = <String, String>{
   'name.body': 'Your other computers will see this name.',
   'name.hint': 'For example: Edit Bay 2',
   'name.button': 'Use this name',
+  // What to turn on (1.9.3): everything, one switch at a time, or just screen and control
+  'scope': 'Choose what your other computers can do',
+  'scope.body': 'Pick one. Setup then takes you through each switch it needs, one at a time.',
+  'scope.full': 'Everything',
+  'scope.full.why': 'See the screen, use the mouse and keyboard, run scripts, reach your files, and log in by SSH. '
+      'Best for your own computers.',
+  'scope.full.why@windows': 'See the screen, use the mouse and keyboard, and run scripts. Best for your own computers.',
+  'scope.basic': 'Just screen and control',
+  'scope.basic.why': 'See the screen and use the mouse and keyboard. You can turn on the rest later in Settings.',
   'name.blank': 'Type a name first.',
   // The background service (1.9.2: its own step; it used to show up only as "Not ready" at the end)
   'service': 'Let other computers connect',
@@ -208,7 +222,7 @@ enum SetupPlatform { mac, windows }
 
 /// The steps, in the order they're done. The service comes before the Mac's switches and the password:
 /// it's what serves a session and keeps the password.
-enum SetupStep { name, service, reach, screen, control, input, headless, fullDisk, remoteLogin, password, license }
+enum SetupStep { name, scope, service, reach, screen, control, input, headless, fullDisk, remoteLogin, password, license }
 
 /// Setup (1.9.2): one list, top to bottom. The first step that isn't done is open; the rest are one line
 /// each. A step is checked off from what the computer says now, so one that's already on starts checked,
@@ -283,6 +297,11 @@ class SetupFlow extends StatefulWidget {
   /// 1.9.3: a License key is saved already. [checkLicense] saves the key it's given, asks the store,
   /// and returns the status word (license_key_field.dart); null leaves the step off the list.
   final bool licenseSet;
+
+  /// 1.9.3: the choice already made ([setupFullChoice] of [kSetupFullOption]), and saving one. Null
+  /// [onFullAccess] leaves the question off and keeps every step.
+  final bool? fullAccess;
+  final Future<void> Function(bool full)? onFullAccess;
   final Future<String> Function(String key)? checkLicense;
 
   const SetupFlow({
@@ -313,6 +332,8 @@ class SetupFlow extends StatefulWidget {
     this.thisComputer,
     this.copyText = _clipboard,
     this.licenseSet = false,
+    this.fullAccess,
+    this.onFullAccess,
     this.checkLicense,
   });
 
@@ -327,8 +348,14 @@ class _SetupFlowState extends State<SetupFlow> {
     for (final c in widget.readyChecks)
       if ([AccessWords.on, AccessWords.running, AccessWords.listening].contains(c.label)) c
   ];
-  late final List<SetupStep> _steps = [
+  late bool? _full = widget.fullAccess;
+
+  /// Scripts, files and Remote Login: on the list unless "Just screen and control" was picked.
+  bool get _extras => widget.onFullAccess == null || _full != false;
+
+  List<SetupStep> get _steps => [
     SetupStep.name,
+    if (widget.onFullAccess != null) SetupStep.scope,
     if (_service.isNotEmpty) SetupStep.service,
     if (widget.platform == SetupPlatform.windows) SetupStep.reach,
     if (widget.platform == SetupPlatform.mac) ...[
@@ -336,8 +363,8 @@ class _SetupFlowState extends State<SetupFlow> {
       SetupStep.control,
       if (widget.canMonitorInput != null) SetupStep.input,
     ],
-    if (widget.turnOnHeadless != null) SetupStep.headless,
-    if (widget.platform == SetupPlatform.mac) ...[
+    if (_extras && widget.turnOnHeadless != null) SetupStep.headless,
+    if (_extras && widget.platform == SetupPlatform.mac) ...[
       if (widget.fullDiskAccess != null) SetupStep.fullDisk,
       if (widget.remoteLoginOn != null) SetupStep.remoteLogin,
     ],
@@ -349,6 +376,7 @@ class _SetupFlowState extends State<SetupFlow> {
   /// switch on restarts the service, and a step that un-checks itself for a second would be noise.
   late final Set<SetupStep> _done = {
     if (widget.nameSet) SetupStep.name,
+    if (widget.fullAccess != null) SetupStep.scope,
     if (widget.passwordSet) SetupStep.password,
     if (widget.licenseSet) SetupStep.license,
   };
@@ -648,6 +676,7 @@ class _SetupFlowState extends State<SetupFlow> {
               const SizedBox(height: Kit.s1),
               ...switch (s) {
                 SetupStep.name => _nameStep(t),
+                SetupStep.scope => _scopeStep(t),
                 SetupStep.service => _askStep(t, s, () => _do(s, _startService, _serviceUp), ['service.note']),
                 SetupStep.reach => _askStep(t, s, () => _do(s, widget.allowReach, widget.canBeReached), ['reach.yes', 'reach.box']),
                 SetupStep.screen => _switchStep(t, s, kScreenRecordingPane, asksToQuit: true),
@@ -665,6 +694,25 @@ class _SetupFlowState extends State<SetupFlow> {
           ),
         ]),
       );
+
+  Future<void> _choose(bool full) async {
+    setState(() => _full = full);
+    await widget.onFullAccess?.call(full);
+    if (mounted) _check(SetupStep.scope);
+  }
+
+  /// Two choices, each with what it turns on. The first is the main button.
+  List<Widget> _scopeStep(TextTheme t) => [
+        Text(_copy('scope.body')),
+        const SizedBox(height: Kit.s3),
+        FilledButton(onPressed: () => _choose(true), child: Text(_copy('scope.full'))),
+        const SizedBox(height: Kit.s1),
+        Text(_copy('scope.full.why'), style: t.bodySmall),
+        const SizedBox(height: Kit.s3),
+        OutlinedButton(onPressed: () => _choose(false), child: Text(_copy('scope.basic'))),
+        const SizedBox(height: Kit.s1),
+        Text(_copy('scope.basic.why'), style: t.bodySmall),
+      ];
 
   List<Widget> _nameStep(TextTheme t) => [
         Text(_copy('name.body')),

@@ -869,7 +869,8 @@ def setup_checks(c):
         (home, "readyChecks: boringAccessChecks(),"),
         (kit, "const kSetupDownloadUrl = "),
         # 1.9.2: the background service is a step of its own, before the switches and the password.
-        (kit, "enum SetupStep { name, service, reach, screen, control, input, headless, fullDisk, remoteLogin, password, license }"),
+        (kit, "enum SetupStep { name, scope, service, reach, screen, control, input, headless, fullDisk, remoteLogin, password, license }"),
+        (home, "onFullAccess: (on) => bind.mainSetLocalOption(key: kSetupFullOption, value: on ? 'Y' : 'N'),"),
         (home, "turnOnHeadless: () => bind.mainSetOption(key: kOptionEnableHeadless, value: 'Y'),"),
         (home, "fullDiskAccess: isMacOS ? fullDiskAccessGranted : null,"),
         # 1.9.3: Remote Login (SSH), Mac only, skippable; checks off when port 22 answers.
