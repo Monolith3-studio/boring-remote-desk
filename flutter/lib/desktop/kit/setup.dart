@@ -83,7 +83,11 @@ List<String> windowsRuleAddArgs(String exe) {
 const kSetupDownloadUrl = kDownloadUrl;
 
 /// First launch only: Setup shows until it has been finished once.
-bool setupNeeded(String doneOption) => doneOption != 'Y';
+/// What [kSetupDoneOption] holds once Setup is finished. 1.9.3 added scripts (Headless access), files (Full
+/// Disk Access) and Remote Login, so a computer that finished Setup before ('Y') opens it once more after the
+/// update: the steps already on start checked, and only the new ones are left open.
+const kSetupDoneValue = '1.9.3';
+bool setupNeeded(String doneOption) => doneOption != kSetupDoneValue;
 
 /// Every word a buyer reads in Setup, in one place, for review (ticket 15, humanizer).
 /// Quoted names (“Boring Remote”, “Quit & Reopen”) are exactly what macOS shows; on Windows,

@@ -852,6 +852,9 @@ def setup_checks(c):
     hooks = [
         (home, "if ((isMacOS || isWindows) && _boringSetup) {"),
         (home, "_boringSetup = setupNeeded(bind.mainGetLocalOption(key: kSetupDoneOption));"),
+        # 1.9.3: finishing Setup writes the versioned value, so an update re-opens Setup once for its new steps.
+        (home, "await bind.mainSetLocalOption(key: kSetupDoneOption, value: kSetupDoneValue);"),
+        (kit, "const kSetupDoneValue = '1.9.3';"),
         (home, "SetupFlow("),
         (home, f"const nameKey = '{rebrand.BORING_MAC_NAME_OPTION}';"),
         (home, "onName: (n) => bind.mainSetOption(key: nameKey, value: n),"),

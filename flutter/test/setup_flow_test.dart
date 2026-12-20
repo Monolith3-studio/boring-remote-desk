@@ -449,7 +449,8 @@ void main() {
 
     test('Setup shows until it has been finished once', () {
       expect(setupNeeded(''), isTrue);
-      expect(setupNeeded('Y'), isFalse);
+      expect(setupNeeded('Y'), isTrue, reason: 'finished before 1.9.3: open once more for the new steps');
+      expect(setupNeeded(kSetupDoneValue), isFalse);
     });
 
   test('no jargon in what the buyer reads', () {

@@ -2469,7 +2469,7 @@ T06_SETUP_PAGE = (
     "        onStep: (i) => bind.mainSetLocalOption(key: kSetupStepOption, value: '$i'),\n"
     "        onDone: () async {\n"
     "          await bind.mainSetLocalOption(key: kSetupStepOption, value: '');\n"
-    "          await bind.mainSetLocalOption(key: kSetupDoneOption, value: 'Y');\n"
+    "          await bind.mainSetLocalOption(key: kSetupDoneOption, value: kSetupDoneValue);\n"
     "          onDone();\n"
     "        },\n"
     "      ),\n"
