@@ -2481,7 +2481,12 @@ T06_SETUP_PAGE = (
     "}\n\n")
 T06_FIRST_LAUNCH = (
     "    if (isMacOS && _boringSetup) {\n"
-    "      return _buildBlock(child: boringSetupPage(onDone: () => setState(() => _boringSetup = false)));\n"
+    "      // Held from someone connected in; the way to Home is outside the hold, or the daisy chain stops here.\n"
+    "      return SetupOverHome(\n"
+    "        setupBefore: bind.mainGetLocalOption(key: kSetupDoneOption).isNotEmpty,\n"
+    "        onHome: () => setState(() => _boringSetup = false),\n"
+    "        setup: _buildBlock(child: boringSetupPage(onDone: () => setState(() => _boringSetup = false))),\n"
+    "      );\n"
     "    }\n")
 T06_RUN_AGAIN = (
     "          onRunSetup: () => Navigator.of(context).push(MaterialPageRoute(\n"

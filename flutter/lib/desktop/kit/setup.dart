@@ -108,6 +108,9 @@ const setupCopy = <String, String>{
   'list.skipped': 'You skipped a step. You can do it now, or later in Settings.',
   'list.next': 'Next: your other computer',
   'list.only': 'Only connecting to other computers from here? Skip Setup',
+  // Someone connected in can't use Setup, so it says how to get past it
+  'home.why': 'Connected from another computer? Setup has to be finished at this one.',
+  'home': 'Go to Home',
   'skip': 'Skip for now',
   'skip.confirm': 'Skip anyway',
   'skip.back': 'Go back',
@@ -945,4 +948,38 @@ class _SwitchPicture extends StatelessWidget {
           ),
         ]),
       );
+}
+
+/// Setup opening again after an update takes Home's place, and [setup] is held from someone connected in from
+/// another computer. This row is outside that hold, so they still reach Home and connect on (daisy chain).
+/// It finishes nothing: Setup is back the next time the app opens. A computer never set up ([setupBefore]
+/// false) doesn't get it.
+class SetupOverHome extends StatelessWidget {
+  const SetupOverHome({super.key, required this.setup, required this.setupBefore, required this.onHome});
+  final Widget setup;
+  final bool setupBefore;
+  final VoidCallback onHome;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!setupBefore) return setup;
+    final data = Kit.theme();
+    return Theme(
+      data: data,
+      child: Material(
+        color: Kit.ink,
+        child: Column(children: [
+          Expanded(child: setup),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Kit.s5, vertical: Kit.s3),
+            child: Row(children: [
+              Expanded(child: Text(setupCopy['home.why']!, style: data.textTheme.bodySmall)),
+              const SizedBox(width: Kit.s4),
+              OutlinedButton(onPressed: onHome, child: Text(setupCopy['home']!)),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
 }

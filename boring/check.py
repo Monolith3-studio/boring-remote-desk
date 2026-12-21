@@ -1965,6 +1965,9 @@ def daisy_checks(c):
     missing = [n for text, n in [
         (home, "if (isMacOS || isWindows) return buildBoringHome(context);"),
         (home, "block: _boringCardBlock,"),
+        # Setup opens again after an update: held, with the way to Home outside the hold.
+        (home, "        onHome: () => setState(() => _boringSetup = false),\n"),
+        (home, "        setup: _buildBlock(child: boringSetupPage("),
         (home, "onConnect: (t) => _boringConnect(context, t),"),
         (home, "key: 'boring-connect-typed'"),
         (client, "self.typed_only = !mark.is_empty() && base::trust::typed_login_due(&mark, now);"),

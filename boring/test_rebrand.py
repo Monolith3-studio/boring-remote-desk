@@ -2691,6 +2691,11 @@ class RebrandSeam(unittest.TestCase):
         self.edit("src/client.rs", "            self.config.password = Default::default();\n", "")
         self.assert_check_fails("daisy chain: Home usable from a session, password card held, the next password typed")
 
+    def test_setup_that_shuts_home_away_from_a_session_fails_check(self):
+        self.rebrand()
+        self.edit(rebrand.HOME, "        onHome: () => setState(() => _boringSetup = false),\n", "        onHome: () {},\n")
+        self.assert_check_fails("daisy chain: Home usable from a session, password card held, the next password typed")
+
     def test_home_greyed_again_fails_check(self):
         self.rebrand()
         self.edit(rebrand.HOME, "if (isMacOS || isWindows) return buildBoringHome(context);",

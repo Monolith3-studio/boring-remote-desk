@@ -751,4 +751,25 @@ void main() {
       expect(setupFullChoice(''), isNull);
     });
   });
+
+  group('Setup again after an update, with someone connected in', () {
+    testWidgets('Setup is held, but Home is one click away', (tester) async {
+      var home = 0;
+      final mine = Fake();
+      await tester.pumpWidget(host(SetupOverHome(
+          setup: AbsorbPointer(child: mine.flow()), setupBefore: true, onHome: () => home++)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(w('list.only')), warnIfMissed: false);
+      expect(mine.done, 0); // still held
+      await tester.tap(find.text(w('home')));
+      expect(home, 1);
+      expect(mine.done, 0); // Setup is not finished: it comes back next time
+    });
+
+    testWidgets('a computer never set up has no way around Setup', (tester) async {
+      await tester.pumpWidget(host(SetupOverHome(setup: Fake().flow(), setupBefore: false, onHome: () {})));
+      await tester.pumpAndSettle();
+      expect(find.text(w('home')), findsNothing);
+    });
+  });
 }
