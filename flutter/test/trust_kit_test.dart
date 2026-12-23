@@ -14,6 +14,15 @@ const knownJson = '{"123456789":{"pk":"00ff","lan":"192.168.1.20:21118","tailsca
     '"987654321":{"pk":"11ee","lan":"","tailscale":"100.64.0.2:21118"}}';
 
 void main() {
+  test('Connect counts as from a session for 1.5 s after remote input, none counts as local', () {
+    const now = 1766400000000;
+    expect(remoteInputRecent(now, now - 200), isTrue); // a click: press to release
+    expect(remoteInputRecent(now, now - 1499), isTrue);
+    expect(remoteInputRecent(now, now - 1500), isFalse);
+    expect(remoteInputRecent(now, now + 30), isTrue); // server clock a hair ahead
+    expect(remoteInputRecent(now, 0), isFalse); // nobody connected in yet
+  });
+
   test('reads Trusted Controllers in the Rust format', () {
     final list = parseTrusted(trustedJson);
     expect(list.map((c) => c.name), ['Edit Bay 2', 'Stage Left']);

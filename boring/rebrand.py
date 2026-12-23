@@ -1531,13 +1531,13 @@ MAC_HOME_METHOD = (
     "  // Home is no longer greyed while someone connected in moves the mouse: only this card, with this\n"
     "  // computer's password, is held. Settings and Setup stay held as before.\n"
     "  final _boringCardBlock = false.obs;\n\n"
-    "  /// True when the mouse is being moved by someone connected in from another computer (the same\n"
-    "  /// test upstream's window block uses).\n"
+    "  /// True when someone connected in from another computer just moved the mouse, clicked or typed\n"
+    "  /// (1.9.5: clicks and keys too, over kRemoteInputWindowMs; 1.9.4 saw only a move in 120 ms).\n"
     "  Future<bool> _boringRemoteDriven() async {\n"
     "    final t0 = DateTime.now().millisecondsSinceEpoch;\n"
     "    await bind.mainCheckMouseTime();\n"
-    "    await Future.delayed(const Duration(milliseconds: 120));\n"
-    "    return t0 - await bind.mainGetMouseTime() < 120;\n"
+    "    await Future.delayed(const Duration(milliseconds: 120)); // the service's answer\n"
+    "    return remoteInputRecent(t0, await bind.mainGetMouseTime());\n"
     "  }\n\n"
     "  /// Connect from Home. Clicked by someone connected in: they type that computer's password, so\n"
     "  /// reaching this computer doesn't open the ones it remembers (base trust.rs TYPED_LOGIN_OPTION).\n"
@@ -1569,6 +1569,24 @@ PATCHES += [
      "  void initState() {\n    super.initState();\n"
      "    if (isMacOS) bind.mainLoadRecentPeers(); // Mac Home lists recents\n",
      "Mac Home loads recents"),
+]
+
+# 1.9.5: a click from a session updates MOUSE_MOVE_TIME too (keys already do, upstream #8633), so
+# Home's "clicked by someone connected in" test sees a click with a still mouse.
+_CLICK_TIME = (
+    "                        if is_left_up(&me) {\n"
+    "                            CLICK_TIME.store(get_time(), Ordering::SeqCst);\n"
+    "                        } else {\n"
+    "                            MOUSE_MOVE_TIME.store(get_time(), Ordering::SeqCst);\n"
+    "                        }\n")
+PATCHES += [
+    (CONN, _CLICK_TIME,
+     "                        if is_left_up(&me) {\n"
+     "                            CLICK_TIME.store(get_time(), Ordering::SeqCst);\n"
+     "                        }\n"
+     "                        // boring-remote 1.9.5: a click counts as input from someone connected in too\n"
+     "                        MOUSE_MOVE_TIME.store(get_time(), Ordering::SeqCst);\n",
+     "a click from a session counts as remote input (Home's typed-password test)"),
 ]
 
 # --- File Transfer (v1.7 ticket 08) ----------------------------------------------
