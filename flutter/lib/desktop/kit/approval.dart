@@ -102,7 +102,7 @@ class ApprovalRequestView extends StatelessWidget {
       style: OutlinedButton.styleFrom(
         minimumSize: big,
         foregroundColor: Kit.paper,
-        side: const BorderSide(color: Kit.muted),
+        side: BorderSide(color: Kit.muted),
         textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
       ),
       onPressed: onDeny,

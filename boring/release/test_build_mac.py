@@ -92,12 +92,12 @@ class DryRun(unittest.TestCase):
         self.assertIn(f'signing: keychain identity "Boring Remote Code Signing" ({PIN})', out)
         for name in ("BoringRemote-1.8.0-macos-arm64.dmg", "BoringRemote-1.8.0-macos-arm64.dmg.sha256",
                      "BoringRemote-1.8.0-macos-arm64.app.tar.xz", "the-boring-remote-version.json",
-                     "BoringRemote-1.8.0-macos-arm64-unsigned.zip"):
+                     "BoringRemote-1.8.0-macos-arm64-unsigned.zip", "BoringRemote-1.8.0-macos-arm64.zip"):
             self.assertIn(f"  {self.out}/{name}\n", out)
         steps = ["boring/rebrand.py", "boring/check.py", "flutter_rust_bridge_codegen", "vcpkg",
                  "build.py --flutter --unix-file-copy-paste --screencapturekit", "--version",
                  "BoringRemote-1.8.0-macos-arm64-unsigned.zip", "boring/test_dmg.py",
-                 "boring/dmg/release-mac.sh", "boring/dmg/make-update-package.sh",
+                 "boring/dmg/release-mac.sh", "BoringRemote-1.8.0-macos-arm64.zip", "boring/dmg/make-update-package.sh",
                  "boring/dmg/write-version-file.sh"]
         at = [out.index(s, out.index("plan:")) for s in steps]
         self.assertEqual(at, sorted(at), out)
@@ -112,6 +112,8 @@ class DryRun(unittest.TestCase):
         self.assertIn("BoringRemote-1.8.0-macos-arm64-adhoc.dmg", out)
         self.assertNotIn("the-boring-remote-version.json", out)
         self.assertNotIn("write-version-file.sh", out)
+        # install.sh's zip must carry the identity: an ad-hoc app over a signed one loses TCC grants
+        self.assertNotIn("BoringRemote-1.8.0-macos-arm64.zip", out)
 
     def test_adhoc_flag_forces_adhoc_with_an_identity_present(self):
         out = self.plan("--adhoc", "v1.8.0")
@@ -140,6 +142,24 @@ class DryRun(unittest.TestCase):
         for line in SCRIPT.read_text().splitlines():
             if "MAC_SIGN_P12" in line and not line.lstrip().startswith("#"):
                 self.assertRegex(line, r"^\s*unset MAC_SIGN_P12 MAC_SIGN_P12_PASSWORD")
+
+    def test_the_build_wants_20_gib_free(self):
+        def free(gib):
+            self.stub("df", f'echo "Filesystem 1G-blocks Used Available"; echo "/dev/disk3 460 100 {gib}"')
+            return self.plan("v1.8.0")
+        self.assertNotIn("GiB free for the build", free(20))
+        self.assertIn("20 GiB free for the build (have 19)", free(19))
+
+    def test_the_smoke_test_never_touches_this_macs_boring_remote(self):
+        # 2026-12-17: a smoke test sharing the real HOME replaced the Studio's ID and key, and a test copy
+        # on :21118 got its throwaway identity trusted by another computer on the network.
+        self.assertIn("launch BoringRemote (own HOME, Direct Link on a free port)", self.plan("v1.8.0"))
+        text = SCRIPT.read_text()
+        self.assertIn('HOME="$home" "$APP/Contents/MacOS/BoringRemote" &', text)
+        self.assertIn("direct-access-port = ", text)
+        self.assertNotIn("21118", text)
+        self.assertNotIn('pkill -f "/Applications', text)
+        self.assertIn('pkill -f "$APP/Contents/MacOS/"', text)
 
     def test_never_publishes_or_uses_finder_scripting(self):
         text = SCRIPT.read_text()

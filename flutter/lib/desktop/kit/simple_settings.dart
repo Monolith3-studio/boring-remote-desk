@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'appearance.dart';
 import 'kit.dart';
 import 'password.dart';
 
@@ -52,6 +55,10 @@ class SimpleSettings extends StatefulWidget {
   final bool checkUpdates;
   final void Function(bool on) onCheckUpdates;
 
+  /// Automatic, Light or Dark (1.9.3, kit/appearance.dart); null hides it.
+  final ThemeMode? appearance;
+  final void Function(ThemeMode mode)? onAppearance;
+
   /// Advanced entries, in order (all settings, Trusted Controllers, tabs vs windows...).
   final List<SettingsLink> advanced;
 
@@ -78,6 +85,8 @@ class SimpleSettings extends StatefulWidget {
     this.help,
     required this.checkUpdates,
     required this.onCheckUpdates,
+    this.appearance,
+    this.onAppearance,
     this.advanced = const [],
     this.onRunSetup,
     this.openUrl,
@@ -89,6 +98,9 @@ class SimpleSettings extends StatefulWidget {
 
 class _SimpleSettingsState extends State<SimpleSettings> {
   late final _name = TextEditingController(text: widget.macName);
+  late String _savedName = widget.macName.trim();
+  bool _nameSaved = false; // "Saved." shows for a moment
+  Timer? _nameNote;
   bool? _savedPassword; // set once a password made here is saved, until the page passes a new passwordSet
   bool _confirmStop = false; // remote access off: say what it stops before it does
   bool? _openAtLogin; // what this page last set, until the page passes a new value
@@ -103,6 +115,7 @@ class _SimpleSettingsState extends State<SimpleSettings> {
 
   @override
   void dispose() {
+    _nameNote?.cancel();
     _name.dispose();
     super.dispose();
   }
@@ -112,10 +125,10 @@ class _SimpleSettingsState extends State<SimpleSettings> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Password for when no one is here', style: t.bodySmall),
+        Text('Boring Remote password', style: t.titleMedium),
         const SizedBox(height: Kit.s2),
         Text(isSet
-            ? 'Set. Your other computers can get in with it when no one is here.'
+            ? 'Set. Your other computers can connect with it when no one is here. See it on the Home screen.'
             : 'Not set. Someone has to be at this ${KitWords.one} to click Allow each time.'),
         const SizedBox(height: Kit.s2),
         UnattendedPasswordPanel(
@@ -134,11 +147,11 @@ class _SimpleSettingsState extends State<SimpleSettings> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Set up another computer', style: t.bodySmall),
+        Text('Set up another computer', style: t.titleMedium),
         const SizedBox(height: Kit.s2),
         Text('1. On the other computer, open theboringremote.com/download and download Boring Remote.'),
         const SizedBox(height: Kit.s1),
-        const Text('2. Open it and follow the three setup steps.'),
+        const Text('2. Open it and follow Setup, top to bottom.'),
         const SizedBox(height: Kit.s1),
         Text("3. You'll see it by name on this ${KitWords.one}'s Home screen when both are on the same network."),
         const SizedBox(height: Kit.s3),
@@ -160,39 +173,65 @@ class _SimpleSettingsState extends State<SimpleSettings> {
 
   void _rename(String text) {
     final n = text.trim();
-    if (n.isNotEmpty) widget.onRename(n);
+    if (n.isEmpty || n == _savedName) return;
+    _savedName = n;
+    widget.onRename(n);
+    _nameNote?.cancel();
+    setState(() => _nameSaved = true);
+    _nameNote = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _nameSaved = false);
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    return ListView(
-      padding: const EdgeInsets.all(Kit.s6),
+    // 1.9.2: no wider than it reads, so on a big window a switch stays near its words.
+    return LayoutBuilder(builder: (context, box) => ListView(
+      padding: Kit.page(box.maxWidth),
       children: [
         Text('Settings', style: t.headlineSmall),
         const SizedBox(height: Kit.s5),
-        Text("This ${KitWords.one}'s name", style: t.bodySmall),
+        Text("This ${KitWords.one}'s name", style: t.titleMedium),
         const SizedBox(height: Kit.s2),
-        TextField(
-          key: SimpleSettings.nameKey,
-          controller: _name,
-          decoration: InputDecoration(hintText: 'The name other computers see'),
-          onSubmitted: _rename,
+        // 1.9.2: Return saves it, and so does leaving the box.
+        Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
+          onFocusChange: (has) {
+            if (!has && mounted) _rename(_name.text);
+          },
+          child: TextField(
+            key: SimpleSettings.nameKey,
+            controller: _name,
+            decoration: const InputDecoration(hintText: 'The name other computers see'),
+            onSubmitted: _rename,
+          ),
         ),
-        const SizedBox(height: Kit.s6),
+        // The gap to the next group, so "Saved." moves nothing.
+        SizedBox(
+          height: Kit.s6,
+          child: _nameSaved
+              ? Row(children: [
+                  Icon(Icons.check_circle, size: 18, color: Kit.ok),
+                  const SizedBox(width: Kit.s1),
+                  Text('Saved.', style: t.bodySmall),
+                ])
+              : null,
+        ),
         _passwordSection(t),
         const SizedBox(height: Kit.s5),
         SwitchListTile(
-          title: Text('Let your other computers in'),
-          subtitle: Text('Keeps this ${KitWords.one} open to them, even after a restart.', style: t.bodySmall),
+          title: Text('Let other computers connect'),
+          subtitle: Text('They can connect even when this window is closed, and after a restart.', style: t.bodySmall),
           value: widget.remoteAccess && !_confirmStop,
           onChanged: (on) => on ? widget.onRemoteAccess(true) : setState(() => _confirmStop = true),
           contentPadding: EdgeInsets.zero,
         ),
         if (_confirmStop) ...[
           // Off stops the service now, so the buyer reads exactly that before it happens.
-          Text("Turn this off and your other computers can't get into this one, starting now. "
-              'Turn it back on to let them in. Your ${KitWords.one} may ask you to confirm, and Boring Remote '
+          Text("Turn this off and other computers can't connect to this one, starting now. "
+              'Turn it back on any time. Your ${KitWords.one} may ask you to confirm, and Boring Remote '
               'may restart.'),
           const SizedBox(height: Kit.s2),
           Row(children: [
@@ -211,7 +250,7 @@ class _SimpleSettingsState extends State<SimpleSettings> {
         if (widget.openAtLogin != null)
           SwitchListTile(
             title: const Text('Open Boring Remote at login'),
-            subtitle: Text('Opens this window when you log in. Your other computers can get in either way.',
+            subtitle: Text('Opens this window when you log in. Other computers can connect either way.',
                 style: t.bodySmall),
             value: _openAtLogin ?? widget.openAtLogin!,
             onChanged: (on) {
@@ -226,12 +265,13 @@ class _SimpleSettingsState extends State<SimpleSettings> {
           onChanged: widget.onCheckUpdates,
           contentPadding: EdgeInsets.zero,
         ),
-        if (widget.onRunSetup != null) ...[
+        if (widget.appearance != null) ...[
+          const SizedBox(height: Kit.s5),
+          Text('Appearance', style: t.titleMedium),
+          const SizedBox(height: Kit.s1),
+          Text("Automatic follows this ${KitWords.one}'s own light or dark setting.", style: t.bodySmall),
           const SizedBox(height: Kit.s3),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: OutlinedButton(onPressed: widget.onRunSetup, child: const Text('Run Setup again')),
-          ),
+          AppearancePicker(mode: widget.appearance!, onPick: (m) => widget.onAppearance?.call(m)),
         ],
         if (widget.waiting != null) ...[
           const SizedBox(height: Kit.s6),
@@ -247,11 +287,14 @@ class _SimpleSettingsState extends State<SimpleSettings> {
           const SizedBox(height: Kit.s6),
           widget.help!,
         ],
-        if (widget.advanced.isNotEmpty) ...[
+        if (widget.advanced.isNotEmpty || widget.onRunSetup != null) ...[
           const SizedBox(height: Kit.s5),
-          Text('Advanced', style: t.bodySmall),
+          Text('Advanced', style: t.titleMedium),
           const SizedBox(height: Kit.s2),
-          for (final l in widget.advanced)
+          for (final l in [
+            if (widget.onRunSetup != null) SettingsLink(label: 'Run Setup again', onTap: widget.onRunSetup!),
+            ...widget.advanced,
+          ])
             ListTile(
               title: Text(l.label),
               trailing: const Icon(Icons.chevron_right),
@@ -261,6 +304,6 @@ class _SimpleSettingsState extends State<SimpleSettings> {
             ),
         ],
       ],
-    );
+    ));
   }
 }

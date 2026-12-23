@@ -3,6 +3,26 @@ import 'package:flutter/material.dart';
 /// Local option the key lives in (written by src/license_key_run.rs).
 const String kBoringLicenseKeyOption = 'boring-license-key';
 
+/// 1.9.3: a key the way the store keeps it, however it was typed or pasted. Boring Labs keys are
+/// BLL-XXXX-XXXX-XXXX in Crockford base32 (boring-store-fulfillment generateLicenseKey): capitals, so
+/// lowercase is raised; no I, L, O or U, so those look-alikes become 1 and 0; dashes, spaces and
+/// anything around the key are dropped, and BLL is added when only the 12 letters were typed. Anything
+/// else (another product's key) comes back trimmed, as typed.
+String normalizeLicenseKey(String typed) {
+  final up = typed.toUpperCase();
+  String? body;
+  final m = RegExp(r'B\W*L\W*L((?:[\W_]*[0-9A-Z]){12})(?![0-9A-Z])').firstMatch(up);
+  if (m != null) {
+    body = m.group(1)!;
+  } else {
+    final bare = up.replaceAll(RegExp(r'[^0-9A-Z]'), '');
+    if (bare.length == 12) body = bare;
+  }
+  if (body == null) return typed.trim();
+  final c = body.replaceAll(RegExp(r'[^0-9A-Z]'), '').replaceAll('O', '0').replaceAll(RegExp('[IL]'), '1');
+  return 'BLL-${c.substring(0, 4)}-${c.substring(4, 8)}-${c.substring(8)}';
+}
+
 /// Status word from the Rust bridge `mainSetLicenseKey` → what the buyer reads.
 /// "network" and "busy" say the key's state is not known; they never call it invalid.
 const Map<String, String> kLicenseKeyStatusText = {
@@ -33,10 +53,14 @@ class _LicenseKeyFieldState extends State<LicenseKeyField> {
   bool _busy = false;
 
   Future<void> _check() async {
-    setState(() => _busy = true);
+    final key = normalizeLicenseKey(_c.text);
+    setState(() {
+      _busy = true;
+      _c.text = key; // 1.9.3: show the key as it was saved
+    });
     String s;
     try {
-      s = await widget.setKey(_c.text);
+      s = await widget.setKey(key);
     } catch (_) {
       s = 'network';
     }

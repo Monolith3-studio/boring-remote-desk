@@ -2856,6 +2856,9 @@ pub struct LoginConfigHandler {
     hash: Hash,
     password: Vec<u8>, // remember password for reconnect
     pub remember: bool,
+    /// boring-remote 1.9.3: started by someone connected in from elsewhere; the remembered password is
+    /// not used, and not removed either (base::trust::TYPED_LOGIN_OPTION).
+    typed_only: bool,
     config: PeerConfig,
     pub port_forward: (String, i32),
     /// This login's `multiplex`, filled with `port_forward` under the turn
@@ -2977,6 +2980,20 @@ impl LoginConfigHandler {
         let config = self.load_config();
         self.remember = !config.password.is_empty();
         self.config = config;
+        // boring-remote 1.9.3 (daisy chain): someone connected in from another computer clicked Connect.
+        let mark = LocalConfig::get_option(base::trust::TYPED_LOGIN_OPTION);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        self.typed_only = !mark.is_empty() && base::trust::typed_login_due(&mark, now);
+        if !mark.is_empty() {
+            LocalConfig::set_option(base::trust::TYPED_LOGIN_OPTION.to_owned(), String::new());
+        }
+        if self.typed_only {
+            self.config.password = Default::default();
+            self.remember = false;
+            log::info!("{}: remembered password not used, started from a remote session", self.id);
+        }
 
         let conn_token = conn_token
             .map(|x| serde_json::from_str::<ConnToken>(&x).ok())
@@ -3709,7 +3726,7 @@ impl LoginConfigHandler {
                 // sync personal ab password to recent automatically
                 config.password = password.clone();
                 log::debug!("save ab password of {} to recent", self.id);
-            } else if !password0.is_empty() {
+            } else if !password0.is_empty() && !self.typed_only {
                 config.password = Default::default();
                 log::debug!("remove password of {}", self.id);
             }

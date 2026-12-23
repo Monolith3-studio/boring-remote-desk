@@ -46,8 +46,8 @@ void main() {
 
   testWidgets('Link Badge names the link, and hides when unknown', (tester) async {
     for (final (link, label) in [
-      (LinkState.local, 'Local'),
-      (LinkState.localHighEfficiency, 'Local · High Efficiency'),
+      (LinkState.local, 'Same network'),
+      (LinkState.localHighEfficiency, 'Same network'),
       (LinkState.viaInternet, 'Via internet'),
     ]) {
       await tester.pumpWidget(host(LinkBadge(link: link)));
@@ -61,7 +61,7 @@ void main() {
       (tester) async {
     wide(tester);
     await tester.pumpWidget(host(bar()));
-    expect(find.text('Local'), findsOneWidget);
+    expect(find.text('Same network'), findsOneWidget);
     expect(find.text('Send files'), findsOneWidget);
     expect(find.text('Display 1'), findsOneWidget);
     expect(find.text('Quality: Auto'), findsOneWidget);
@@ -106,12 +106,12 @@ void main() {
     wide(tester);
     final got = <String>[];
     await tester.pumpWidget(host(bar(link: LinkState.localHighEfficiency, onQuality: got.add)));
-    expect(find.text('Quality: High Efficiency'), findsOneWidget);
+    expect(find.text('Quality: Smooth and sharp'), findsOneWidget);
     expect(find.text('Quality: Auto'), findsNothing);
-    await tester.tap(find.text('Quality: High Efficiency'));
+    await tester.tap(find.text('Quality: Smooth and sharp'));
     await tester.pumpAndSettle();
     final on = tester.widget<CheckedPopupMenuItem<String>>(
-        find.widgetWithText(CheckedPopupMenuItem<String>, 'High Efficiency'));
+        find.widgetWithText(CheckedPopupMenuItem<String>, 'Smooth and sharp'));
     expect(on.checked, isTrue);
     await tester.tap(find.text('Fastest'));
     await tester.pumpAndSettle();
@@ -124,10 +124,10 @@ void main() {
     expect(linkStateFor('LocalWiFi'), LinkState.localWiFi);
     expect(linkStateFor('LocalWiredHighEfficiency'), LinkState.localWiredHighEfficiency);
     expect(linkStateFor('LocalWiFiHighEfficiency'), LinkState.localWiFiHighEfficiency);
-    expect(LinkBadge.label(LinkState.localWired), 'Local · wired');
-    expect(LinkBadge.label(LinkState.localWiFi), 'Local · Wi-Fi');
-    expect(LinkBadge.label(LinkState.localWiredHighEfficiency), 'Local · wired · High Efficiency');
-    expect(LinkBadge.label(LinkState.localWiFiHighEfficiency), 'Local · Wi-Fi · High Efficiency');
+    expect(LinkBadge.label(LinkState.localWired), 'Same network · wired');
+    expect(LinkBadge.label(LinkState.localWiFi), 'Same network · Wi-Fi');
+    expect(LinkBadge.label(LinkState.localWiredHighEfficiency), 'Same network · wired');
+    expect(LinkBadge.label(LinkState.localWiFiHighEfficiency), 'Same network · Wi-Fi');
     for (final he in LinkState.values) {
       expect(he.isHighEfficiency, he.name.endsWith('HighEfficiency'), reason: he.name);
     }

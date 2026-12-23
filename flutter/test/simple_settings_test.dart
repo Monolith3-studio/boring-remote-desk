@@ -32,6 +32,8 @@ SimpleSettings settings({
   List<SettingsLink> advanced = const [],
   VoidCallback? onRunSetup,
   void Function(String)? openUrl,
+  ThemeMode? appearance,
+  void Function(ThemeMode)? onAppearance,
 }) =>
     SimpleSettings(
       macName: macName,
@@ -50,9 +52,22 @@ SimpleSettings settings({
       advanced: advanced,
       onRunSetup: onRunSetup,
       openUrl: openUrl,
+      appearance: appearance,
+      onAppearance: onAppearance,
     );
 
 void main() {
+  testWidgets('1.9.3: Appearance shows the three looks and reports a pick; left out, it is hidden', (tester) async {
+    tall(tester);
+    final got = <ThemeMode>[];
+    await tester.pumpWidget(host(settings(appearance: ThemeMode.system, onAppearance: got.add)));
+    expect(find.text('Appearance'), findsOneWidget);
+    await tester.tap(find.text('Dark'));
+    expect(got, [ThemeMode.dark]);
+    await tester.pumpWidget(host(settings()));
+    expect(find.text('Appearance'), findsNothing);
+  });
+
   testWidgets("shows this Mac's name and renames it", (tester) async {
     final got = <String>[];
     await tester.pumpWidget(host(settings(onRename: (n) async => got.add(n))));
@@ -72,13 +87,13 @@ void main() {
 
   testWidgets('Unattended Password: says whether one is set, never shows it', (tester) async {
     await tester.pumpWidget(host(settings(passwordSet: false)));
-    expect(find.text('Password for when no one is here'), findsOneWidget);
+    expect(find.text('Boring Remote password'), findsOneWidget);
     expect(find.text('Not set. Someone has to be at this Mac to click Allow each time.'), findsOneWidget);
     expect(find.text(passwordCopy['choose']!), findsOneWidget);
     expect(find.text(passwordCopy['generate']!), findsOneWidget);
-    expect(find.byKey(UnattendedPasswordPanel.typedKey), findsOneWidget, reason: '1.8.1: type your own');
+    expect(find.byKey(UnattendedPasswordPanel.ownKey), findsOneWidget, reason: '1.8.1: type your own');
     await tester.pumpWidget(host(settings(passwordSet: true)));
-    expect(find.text('Set. Your other computers can get in with it when no one is here.'), findsOneWidget);
+    expect(find.text('Set. Your other computers can connect with it when no one is here. See it on the Home screen.'), findsOneWidget);
     expect(find.text(passwordCopy['change']!), findsOneWidget);
     expect(find.byKey(UnattendedPasswordPanel.typedKey), findsNothing, reason: 'never shows the one set');
   });
@@ -97,7 +112,7 @@ void main() {
     await tester.tap(find.text(passwordCopy['saved.button']!));
     await tester.pump();
     expect(find.text('Abc23defGhjk45mnPqrs'), findsNothing);
-    expect(find.text('Set. Your other computers can get in with it when no one is here.'), findsOneWidget);
+    expect(find.text('Set. Your other computers can connect with it when no one is here. See it on the Home screen.'), findsOneWidget);
   });
 
   testWidgets('Copy puts it on the clipboard and takes it off a minute later', (tester) async {
@@ -135,10 +150,12 @@ void main() {
     await tester.tap(find.text(passwordCopy['confirm.trusted']!));
     await tester.pump();
     await tester.ensureVisible(find.text(passwordCopy['confirm.replace']!));
+    await tester.pump();
     await tester.tap(find.text(passwordCopy['confirm.replace']!));
     await tester.pump();
     expect((made, removed), (0, 0), reason: 'Replace opens the choice; nothing changes yet');
     await tester.ensureVisible(find.byKey(UnattendedPasswordPanel.makeKey));
+    await tester.pump();
     await tester.tap(find.byKey(UnattendedPasswordPanel.makeKey));
     await tester.pump();
     expect((made, removed), (1, 1));
@@ -158,7 +175,7 @@ void main() {
     await tester.pumpWidget(host(settings(
         remoteAccess: false, onRemoteAccess: access.add, openAtLogin: false, onOpenAtLogin: login.add,
         checkUpdates: true, onCheckUpdates: updates.add)));
-    await tester.tap(find.widgetWithText(SwitchListTile, 'Let your other computers in'));
+    await tester.tap(find.widgetWithText(SwitchListTile, 'Let other computers connect'));
     await tester.tap(find.widgetWithText(SwitchListTile, 'Open Boring Remote at login'));
     await tester.tap(find.widgetWithText(SwitchListTile, 'Check for updates'));
     expect(access, [true]);
@@ -188,10 +205,10 @@ void main() {
       (tester) async {
     final login = <bool>[];
     tall(tester);
-    const why = "Turn this off and your other computers can't get into this one, starting now. "
-        'Turn it back on to let them in. Your Mac may ask you to confirm, and Boring Remote may restart.';
+    const why = "Turn this off and other computers can't connect to this one, starting now. "
+        'Turn it back on any time. Your Mac may ask you to confirm, and Boring Remote may restart.';
     await tester.pumpWidget(host(settings(remoteAccess: true, onRemoteAccess: login.add)));
-    await tester.tap(find.widgetWithText(SwitchListTile, 'Let your other computers in'));
+    await tester.tap(find.widgetWithText(SwitchListTile, 'Let other computers connect'));
     await tester.pump();
     expect(find.text(why), findsOneWidget);
     expect(login, isEmpty);
@@ -199,7 +216,7 @@ void main() {
     await tester.pump();
     expect(find.text(why), findsNothing);
     expect(login, isEmpty);
-    await tester.tap(find.widgetWithText(SwitchListTile, 'Let your other computers in'));
+    await tester.tap(find.widgetWithText(SwitchListTile, 'Let other computers connect'));
     await tester.pump();
     await tester.tap(find.text('Turn off'));
     await tester.pump();
@@ -208,7 +225,7 @@ void main() {
   });
 
   testWidgets('set up another computer: download link, copy the link, three plain steps', (tester) async {
-    tester.view.physicalSize = const Size(1200, 2400);
+    tester.view.physicalSize = const Size(1200, 3600);
     addTearDown(tester.view.resetPhysicalSize);
     final opened = <String>[], copied = <String>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
@@ -220,7 +237,7 @@ void main() {
     expect(find.text('Set up another computer'), findsOneWidget);
     expect(find.text('1. On the other computer, open theboringremote.com/download and download Boring Remote.'),
         findsOneWidget);
-    expect(find.text('2. Open it and follow the three setup steps.'), findsOneWidget);
+    expect(find.text('2. Open it and follow Setup, top to bottom.'), findsOneWidget);
     expect(find.text("3. You'll see it by name on this Mac's Home screen when both are on the same network."), findsOneWidget);
     await tester.ensureVisible(find.text('Download Boring Remote'));
     await tester.pump();
@@ -265,17 +282,21 @@ void main() {
       got.add(p);
       return '';
     })));
+    await tester.tap(find.byKey(UnattendedPasswordPanel.ownKey));
+    await tester.pump();
     await tester.enterText(find.byKey(UnattendedPasswordPanel.typedKey), 'Tr0ut-river9');
     await tester.tap(find.byKey(UnattendedPasswordPanel.saveKey));
     await tester.pump();
     expect(got, ['Tr0ut-river9']);
     expect(find.text(passwordCopy['saved']!), findsOneWidget);
     expect(find.text('Tr0ut-river9'), findsNothing);
-    expect(find.text('Set. Your other computers can get in with it when no one is here.'), findsOneWidget);
+    expect(find.text('Set. Your other computers can connect with it when no one is here. See it on the Home screen.'), findsOneWidget);
   });
 
   testWidgets('a typed password the service refuses says why and keeps the field', (tester) async {
     await tester.pumpWidget(host(settings(setPassword: (_) async => 'Use at least 8 characters.')));
+    await tester.tap(find.byKey(UnattendedPasswordPanel.ownKey));
+    await tester.pump();
     await tester.enterText(find.byKey(UnattendedPasswordPanel.typedKey), 'short1');
     await tester.tap(find.byKey(UnattendedPasswordPanel.saveKey));
     await tester.pump();
@@ -286,10 +307,31 @@ void main() {
 
   testWidgets('the typed password is hidden until Show', (tester) async {
     await tester.pumpWidget(host(settings()));
+    await tester.tap(find.byKey(UnattendedPasswordPanel.ownKey));
+    await tester.pump();
     TextField field() => tester.widget<TextField>(find.byKey(UnattendedPasswordPanel.typedKey));
     expect(field().obscureText, isTrue);
     await tester.tap(find.byTooltip(passwordCopy['show']!));
     await tester.pump();
     expect(field().obscureText, isFalse);
+  });
+
+  testWidgets('the name saves when you leave the box too, says so once, and not when unchanged', (tester) async {
+    final names = <String>[];
+    await tester.pumpWidget(host(settings(onRename: (n) async => names.add(n))));
+    await tester.tap(find.byKey(SimpleSettings.nameKey));
+    await tester.pump();
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
+    expect(names, isEmpty);
+    await tester.enterText(find.byKey(SimpleSettings.nameKey), 'FOH Mac');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
+    await tester.pump();
+    expect(names, ['FOH Mac']);
+    expect(find.text('Saved.'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    expect(find.text('Saved.'), findsNothing);
   });
 }

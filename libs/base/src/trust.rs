@@ -361,10 +361,10 @@ static EDIT_LOCK: Mutex<()> = Mutex::new(());
 
 /// What an always-ask Controller is told when something other than the Unattended Password
 /// tried to let it in (connection.rs, rebrand T04_ALWAYS_ASK_GATE).
-pub const ASKS_EVERY_TIME: &str = "This computer asks for its Unattended Password every time.";
+pub const ASKS_EVERY_TIME: &str = "This computer asks for its Boring Remote password every time.";
 /// What it is told when this Mac has no Unattended Password it could give (none set, or turned
 /// off): it cannot get in until someone here sets one or switches always ask off.
-pub const NO_UNATTENDED_PASSWORD: &str = "This computer asks for its Unattended Password, and none is set on it.";
+pub const NO_UNATTENDED_PASSWORD: &str = "This computer asks for its Boring Remote password, and none is set on it.";
 
 /// The `platform_additions` key a Target adds to its `PeerInfo` when it let in an always-ask
 /// Controller (connection.rs, rebrand T04_ALWAYS_ASK_MARK). A Boring Remote Controller then keeps
@@ -687,11 +687,11 @@ pub enum Edit {
 // What Settings shows when an edit did not happen. Plain words; nothing was changed in any of them.
 pub const UNREADABLE: &str = "The Trusted list on this computer can't be read, so nothing was changed.";
 pub const NOT_ON_LIST: &str = "That computer isn't on the Trusted list any more.";
-pub const NEED_PASSWORD: &str = "Type this computer's Unattended Password to turn this on.";
-pub const WRONG_PASSWORD: &str = "That isn't this computer's Unattended Password.";
-pub const NO_PASSWORD_SET: &str = "Set an Unattended Password on this computer first.";
-pub const SALT_FAILED: &str = "The Unattended Password couldn't be updated, so nothing was changed.";
-pub const NO_SERVICE: &str = "Boring Remote's background service didn't answer, so nothing was changed.";
+pub const NEED_PASSWORD: &str = "Type this computer's Boring Remote password to turn this on.";
+pub const WRONG_PASSWORD: &str = "That isn't this computer's Boring Remote password.";
+pub const NO_PASSWORD_SET: &str = "Set a Boring Remote password on this computer first.";
+pub const SALT_FAILED: &str = "The Boring Remote password couldn't be updated, so nothing was changed.";
+pub const NO_SERVICE: &str = "Boring Remote didn't answer, so nothing was changed. Try again.";
 /// 1.8: a change that lets more in (Allow, Always ask off) while someone is connected: the click
 /// could be theirs (they drive this computer's screen).
 pub const IN_SESSION: &str = "Someone is connected to this computer right now. Try again after they disconnect.";
@@ -1002,8 +1002,30 @@ pub async fn present_for(stream: &mut Stream, target: &str, ms: u64) -> ResultTy
     Ok(())
 }
 
+/// 1.9.3, daisy chain: Home writes this local option (Unix seconds) when the person clicking Connect is
+/// someone connected in from another computer. The next outgoing session then skips this computer's
+/// remembered password for that computer, so they type it: reaching one computer doesn't open the
+/// ones it remembers. Read once, then cleared (client.rs, LoginConfigHandler::initialize).
+pub const TYPED_LOGIN_OPTION: &str = "boring-connect-typed";
+
+/// The mark counts for two minutes: long enough to open the session window, short enough that a
+/// failed connect doesn't make the person at the computer type a password later.
+pub fn typed_login_due(stamp: &str, now: u64) -> bool {
+    stamp.trim().parse::<u64>().map_or(false, |t| t <= now && now - t <= 120)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn typed_login_mark_lasts_two_minutes() {
+        assert!(typed_login_due("1000", 1000));
+        assert!(typed_login_due("1000", 1120));
+        assert!(!typed_login_due("1000", 1121));
+        assert!(!typed_login_due("1001", 1000)); // from the future: not ours
+        assert!(!typed_login_due("", 1000));
+        assert!(!typed_login_due("soon", 1000));
+    }
+
     use super::*;
 
     async fn keyed_pair() -> (Stream, Stream) {

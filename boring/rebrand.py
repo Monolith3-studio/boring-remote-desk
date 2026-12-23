@@ -500,9 +500,30 @@ WIN_SC_NAME = 'start= auto DisplayName= \\"{app_name} Service\\"'
 WIN_FW_DELETE = '    netsh advfirewall firewall delete rule name=\\"{app_name} Service\\"\n'
 PATCHES += [
     # 2026-11-02: Settings is a gear, not upstream's three-line menu icon (Mac and Windows tab bar).
-    ("flutter/lib/desktop/pages/desktop_tab_page.dart", "                  icon: IconFont.menu,\n",
-     "                  icon: Icons.settings_outlined, // boring-remote (v1.7 t17): a gear opens Settings\n",
-     "Settings button is a gear"),
+    # 1.9.2: bigger, with its name beside it (kit/this_computer.dart).
+    ("flutter/lib/desktop/pages/desktop_tab_page.dart",
+     "                child: ActionIcon(\n                  message: 'Settings',\n                  icon: IconFont.menu,\n"
+     "                  onTap: DesktopTabPage.onAddSetting,\n                  isClose: false,\n                ),\n",
+     "                // boring-remote (1.9.2): a big gear that says Settings\n"
+     "                // Gone while Settings itself is open: its tab says so already.\n"
+     "                child: Obx(() => tabController.state.value.selectedTabInfo.key == kTabLabelSettingPage\n"
+     "                    ? const SizedBox.shrink()\n"
+     "                    : SettingsButton(\n"
+     "                  onTap: DesktopTabPage.onAddSetting,\n"
+     "                  color: MyTheme.tabbar(context).selectedTextColor,\n"
+     "                )),\n",
+     "Settings button is a big gear with its name"),
+    ("flutter/lib/desktop/pages/desktop_tab_page.dart",
+     "          selectedIcon: Icons.build_sharp,\n          unselectedIcon: Icons.build_outlined,\n",
+     "          selectedIcon: Icons.settings,\n          unselectedIcon: Icons.settings_outlined,\n",
+     "the Settings tab wears the same gear (1.9.2)"),
+    ("flutter/lib/desktop/pages/desktop_setting_page.dart",
+     "    final settingsText = Text(\n      translate('Settings'),\n",
+     "    final settingsText = Text(\n      isMacOS || isWindows ? 'All settings' : translate('Settings'),\n",
+     "the full settings page says All settings (1.9.2)"),
+    ("flutter/lib/desktop/pages/desktop_tab_page.dart", "import 'package:flutter_hbb/consts.dart';\n",
+     "import 'package:flutter_hbb/consts.dart';\nimport 'package:flutter_hbb/desktop/kit/this_computer.dart';\n",
+     "Settings button import"),
     ("src/platform/macos.rs", H3_STAFF_ME, H3_ROOT_ME, "upstream update_me leaves the bundle root-owned (audit H3)"),
     ("src/platform/macos.rs", MAC_INSTALLED,
      MAC_INSTALLED + f"        // boring-remote (v1.7 t17): {MAC_BUNDLE}; 1.6.x's name below counts until it moves.\n"
@@ -1458,10 +1479,10 @@ PATCHES += [
 # --- Mac Home (v1.7 ticket 01) ----------------------------------------------------
 # The kit (desktop/kit/kit.dart) and Mac Home (desktop/kit/mac_home.dart) are ours and
 # bridge-free; these wire them to bind. Mac only: other platforms keep the old home for now.
-# No numeric ID on Home: "Connect from outside the building" gives this computer's Tailscale
-# address (ADR 0004; desktop/kit/tailscale.dart reads it from the network interfaces).
+# 1.9.2: Home's card has this computer's Machine ID; its Tailscale address, the backup way in (ADR 0004),
+# is in Settings > Advanced (desktop/kit/tailscale.dart reads it from the network interfaces).
 MAC_HOME_METHOD = (
-    "  // boring-remote: v1.7 Mac Home. Recents by name; outside the building is Tailscale (ADR 0004), never the ID.\n"
+    "  // boring-remote: v1.7 Mac Home. Recents by name, never by ID.\n"
     "  Widget buildBoringHome(BuildContext context) {\n"
     "    final recents = gFFI.recentPeersModel;\n"
     "    String name(Peer p) => p.alias.isNotEmpty\n"
@@ -1481,15 +1502,18 @@ MAC_HOME_METHOD = (
     "          listenable: Listenable.merge([recents, lanMacs]),\n"
     "          builder: (context, _) => MacHome(\n"
     "            macs: usedBefore(),\n"
-    "            tailscaleAddress: thisTailscaleAddress,\n"
-    "            // 1.8 (ADR 0005): this computer's Machine ID; 1.8.1: shown once the Hosted servers have it now.\n"
-    "            machineId: () => bind.mainGetMyId(),\n"
-    "            reachable: boringReachable,\n"
+    "            // 1.9.2: its Machine ID in big type and its password behind an eye.\n"
+    "            // 1.9.3: only this card is held from someone connected in; the rest of Home is theirs to use.\n"
+    "            thisComputer: buildRemoteBlock(\n"
+    "                block: _boringCardBlock,\n"
+    "                mask: true,\n"
+    "                use: canBeBlocked,\n"
+    "                child: boringThisComputer(onSetPassword: DesktopTabPage.onAddSetting)),\n"
     "            lan: lanMacs.macs,\n"
     "            discover: () => bind.mainDiscover(),\n"
-    "            onConnect: (t) => connect(context, t),\n"
+    "            onConnect: (t) => _boringConnect(context, t),\n"
     "            // boring-remote (v1.7 t29): File Transfer alone, same dial and trust as a session.\n"
-    "            onTransferFiles: (t) => connect(context, t, isFileTransfer: true),\n"
+    "            onTransferFiles: (t) => _boringConnect(context, t, files: true),\n"
     "            notices: [\n"
     "              // 1.8.1: the background service down comes first, so a failing switch can't hide it.\n"
     "              ServiceDownNotice(isDown: boringServiceDown, start: boringStartService),\n"
@@ -1502,6 +1526,27 @@ MAC_HOME_METHOD = (
     "        ),\n"
     "      ),\n"
     "    );\n"
+    "  }\n\n"
+    "  // boring-remote 1.9.3 (daisy chain, 2026-12-17): connected in here, you can connect on from Home.\n"
+    "  // Home is no longer greyed while someone connected in moves the mouse: only this card, with this\n"
+    "  // computer's password, is held. Settings and Setup stay held as before.\n"
+    "  final _boringCardBlock = false.obs;\n\n"
+    "  /// True when the mouse is being moved by someone connected in from another computer (the same\n"
+    "  /// test upstream's window block uses).\n"
+    "  Future<bool> _boringRemoteDriven() async {\n"
+    "    final t0 = DateTime.now().millisecondsSinceEpoch;\n"
+    "    await bind.mainCheckMouseTime();\n"
+    "    await Future.delayed(const Duration(milliseconds: 120));\n"
+    "    return t0 - await bind.mainGetMouseTime() < 120;\n"
+    "  }\n\n"
+    "  /// Connect from Home. Clicked by someone connected in: they type that computer's password, so\n"
+    "  /// reaching this computer doesn't open the ones it remembers (base trust.rs TYPED_LOGIN_OPTION).\n"
+    "  Future<void> _boringConnect(BuildContext context, String t, {bool files = false}) async {\n"
+    "    if (await _boringRemoteDriven()) {\n"
+    "      await bind.mainSetLocalOption(\n"
+    "          key: 'boring-connect-typed', value: '${DateTime.now().millisecondsSinceEpoch ~/ 1000}');\n"
+    "    }\n"
+    "    if (context.mounted) connect(context, t, isFileTransfer: files);\n"
     "  }\n\n")
 PATCHES += [
     (HOME, "import 'package:flutter_hbb/consts.dart';\n",
@@ -1509,13 +1554,13 @@ PATCHES += [
      "import 'package:flutter_hbb/desktop/kit/kit.dart';\n"
      "import 'package:flutter_hbb/desktop/kit/lan_macs_model.dart';\n"
      "import 'package:flutter_hbb/desktop/kit/mac_home.dart';\n"
-     "import 'package:flutter_hbb/desktop/kit/tailscale.dart';\n"
+     "import 'package:flutter_hbb/desktop/kit/this_computer.dart';\n"
      "import 'package:flutter_hbb/desktop/kit/trust.dart';\n"
      "import 'package:flutter_hbb/models/peer_model.dart';\n",
      "Mac Home imports"),
     (HOME, "    super.build(context);\n",
      "    super.build(context);\n"
-     "    if (isMacOS) return _buildBlock(child: buildBoringHome(context));\n",
+     "    if (isMacOS) return buildBoringHome(context);\n",
      "Mac Home replaces the RustDesk home on Mac"),
     (HOME, "  Widget _buildBlock({required Widget child}) {\n",
      MAC_HOME_METHOD + "  Widget _buildBlock({required Widget child}) {\n",
@@ -1642,6 +1687,10 @@ PATCHES += [
      "                  color: selectedItems.items.contains(entry)\n"
      "                      ? Kit.line\n",
      "File Transfer: selected row in kit grey"),
+    # 1.9.2: the selected row is light grey, so its words stay dark.
+    (FILE_MGR, "                                                        ? Colors.white\n",
+     "                                                        ? Kit.paper\n", "File Transfer: selected name reads"),
+    (FILE_MGR, "? Colors.white70\n", "? Kit.paper\n", "File Transfer: selected date and size read"),
 ]
 
 # --- File Transfer page test + UI error log (v1.7 t28) ------------------------------
@@ -1928,6 +1977,11 @@ SIMPLE_SETTINGS_METHOD = (
     "            await mainSetLocalBoolOption(kBoringUpdateCheckOption, on);\n"
     "            setState(() {});\n"
     "          },\n"
+    "          appearance: MyTheme.getThemeModePreference(),\n"
+    "          onAppearance: (m) async {\n"
+    "            await MyTheme.changeDarkMode(m);\n"
+    "            if (mounted) setState(() {});\n"
+    "          },\n"
     "          openUrl: (u) => launchUrlString(u), // Download Boring Remote (ticket 15)\n"
     "          advanced: [\n"
     "            // boring-remote: v1.7 t04 adds Trusted Controllers here.\n"
@@ -1935,6 +1989,8 @@ SIMPLE_SETTINGS_METHOD = (
     "              label: 'Sessions open in windows or tabs',\n"
     "              onTap: () => _boringOpenAdvanced(SettingsTabKey.general), // v1.7 t11 owns this choice\n"
     "            ),\n"
+    "            // 1.9.2: the backup way in, off Home: this computer's Tailscale address and how to get one.\n"
+    "            SettingsLink(label: TailscaleSheet.title, onTap: () => showTailscaleSheet(this.context)),\n"
     "            SettingsLink(\n"
     "              label: 'All settings',\n"
     "              onTap: () => _boringOpenAdvanced(DesktopSettingPage.tabKeys.first),\n"
@@ -1950,6 +2006,7 @@ PATCHES += [
      "import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';\n"
      "import 'package:flutter_hbb/desktop/kit/kit.dart';\n"
      "import 'package:flutter_hbb/desktop/kit/password.dart';\n"
+     "import 'package:flutter_hbb/desktop/kit/tailscale.dart';\n"
      "import 'package:flutter_hbb/desktop/kit/simple_settings.dart';\n",
      "simple Settings imports"),
     (SETTINGS, "    super.build(context);\n    return Scaffold(\n"
@@ -1964,14 +2021,19 @@ PATCHES += [
     (SETTINGS, "  Widget _header(BuildContext context) {\n",
      SIMPLE_SETTINGS_METHOD + "  Widget _header(BuildContext context) {\n",
      "simple Settings wiring"),
-    (SETTINGS, "        const Spacer(),\n      ],\n",
-     "        const Spacer(),\n"
-     "        if (isMacOS)\n"
-     "          TextButton(\n"
-     "            onPressed: () => setState(() => _boringAdvanced = false),\n"
-     "            child: const Text('Back to Settings'),\n"
-     "          ).marginOnly(right: 20, top: 10),\n"
-     "      ],\n",
+    # Its own row under the title: beside it, in the 200px tab column, it overflowed by ~54px and
+    # the page covered its end ("Back to Sett"), so the way back looked broken.
+    (SETTINGS, "                _header(context),\n                Flexible(child: _listView(tabs: _settingTabs())),\n",
+     "                _header(context),\n"
+     "                if (isMacOS)\n"
+     "                  Align(\n"
+     "                    alignment: Alignment.centerLeft,\n"
+     "                    child: TextButton(\n"
+     "                      onPressed: () => setState(() => _boringAdvanced = false),\n"
+     "                      child: const Text('Back to Settings'),\n"
+     "                    ),\n"
+     "                  ).marginOnly(left: 8, bottom: 8),\n"
+     "                Flexible(child: _listView(tabs: _settingTabs())),\n",
      "Advanced goes back to the simple page"),
     # Port forward
     (PORT_FWD, "import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';\n",
@@ -1986,9 +2048,9 @@ PATCHES += [
     (PORT_FWD, "color: MyTheme.border", "color: Kit.line", "port forward: kit border"),
     (PORT_FWD, "color: const Color(0xFF007F00),", "color: Kit.panel,", "port forward: listening bar"),
     (PORT_FWD, "style: const TextStyle(fontSize: 16, color: Colors.white),",
-     "style: const TextStyle(fontSize: 16, color: Kit.paper),", "port forward: listening text"),
-    (PORT_FWD, "fontSize: 10, color: Color(0xFFDDDDDD), height: 1.2),",
-     "fontSize: 12, color: Kit.muted, height: 1.2),", "port forward: listening tip, 12px floor"),
+     "style: TextStyle(fontSize: 16, color: Kit.paper),", "port forward: listening text"),
+    (PORT_FWD, "const TextStyle(\n                          fontSize: 10, color: Color(0xFFDDDDDD), height: 1.2),",
+     "TextStyle(\n                          fontSize: 12, color: Kit.muted, height: 1.2),", "port forward: listening tip, 12px floor"),
     (PORT_FWD, "              ? MyTheme.currentThemeMode() == ThemeMode.dark\n"
      "                  ? const Color(0xFF202020)\n                  : const Color(0xFFF4F5F6)\n"
      "              : Theme.of(context).colorScheme.background),",
@@ -1999,7 +2061,7 @@ PATCHES += [
     (TERMINAL, "    super.build(context);\n    return Scaffold(\n"
      "      backgroundColor: Theme.of(context).scaffoldBackgroundColor,\n      body: LayoutBuilder(",
      "    super.build(context);\n    return Theme(\n      data: kitThemeKeeping(context),\n      child: Scaffold(\n"
-     "      backgroundColor: Kit.ink,\n      body: LayoutBuilder(",
+     "      backgroundColor: kitDarkPage,\n      body: LayoutBuilder(",
      "terminal: kit theme"),
     (TERMINAL, "        },\n      ),\n    );\n  }\n\n  @override\n  bool get wantKeepAlive => true;",
      "        },\n      ),\n    ));\n  }\n\n  @override\n  bool get wantKeepAlive => true;",
@@ -2020,7 +2082,7 @@ PATCHES += [
      "camera: kit theme"),
     (CAMERA, "          return bodyWidget();\n        }\n      }),\n    );\n  }\n",
      "          return bodyWidget();\n        }\n      }),\n    ));\n  }\n", "camera: close kit theme"),
-    (CAMERA, "color: kColorCanvas,", "color: Kit.ink,", "camera: kit canvas"),
+    (CAMERA, "color: kColorCanvas,", "color: kitDarkPage,", "camera: dark canvas, like a remote screen's"),
     (CAMERA, "thumbColor: Colors.grey,", "thumbColor: Kit.muted,", "camera: kit scrollbars"),
 ]
 
@@ -2343,11 +2405,24 @@ PATCHES += [
 # Setup in place of Home until it is finished once (local option boring-setup-done); Settings
 # opens it again. Screen 1 writes the same name option Settings and LAN Discovery use.
 T06_SETUP_PAGE = (
+    "// boring-remote (1.9.2): this computer's card on Home and on Setup's last screen.\n"
+    "Widget boringThisComputer({VoidCallback? onSetPassword, bool showHelp = true}) {\n"
+    f"  final name = bind.mainGetOptionSync(key: '{BORING_MAC_NAME_OPTION}');\n"
+    "  return ThisComputerCard(\n"
+    "    name: name.isNotEmpty ? name : Platform.localHostname.replaceAll('.local', ''),\n"
+    "    machineId: () => bind.mainGetMyId(),\n"
+    "    reachable: boringReachable,\n"
+    "    passwordSet: () => bind.mainGetCommonSync(key: 'permanent-password-set') == 'true',\n"
+    "    showPassword: () => bind.mainShownPassword(),\n"
+    "    onSetPassword: onSetPassword,\n"
+    "    showHelp: showHelp, // Setup's last screen has its own steps\n"
+    "  );\n"
+    "}\n\n"
     "// boring-remote: v1.7 t06 Setup (name, see + control, Unattended Password).\n"
-    "Widget boringSetupPage({required VoidCallback onDone, bool passwordOnly = false}) {\n"
+    "Widget boringSetupPage({required VoidCallback onDone}) {\n"
     f"  const nameKey = '{BORING_MAC_NAME_OPTION}';\n"
     "  final name = bind.mainGetOptionSync(key: nameKey);\n"
-    "  final screens = SetupFlow.screenCount(SetupPlatform.mac);\n"
+    "  // 1.9.2: one list; a step is checked off from what this computer says now.\n"
     "  return Theme(\n"
     "    data: Kit.theme(),\n"
     "    child: Material(\n"
@@ -2362,9 +2437,18 @@ T06_SETUP_PAGE = (
     "                .then((r) => r.exitCode == 0 ? '${r.stdout}'.trim() : '')\n"
     "                .catchError((_) => '')\n"
     "                .then((n) => n.isNotEmpty ? n : Platform.localHostname.replaceAll('.local', '')),\n"
+    "        nameSet: name.isNotEmpty,\n"
     "        onName: (n) => bind.mainSetOption(key: nameKey, value: n),\n"
     "        canSeeScreen: () => bind.mainIsCanScreenRecording(prompt: false),\n"
     "        canMonitorInput: () => bind.mainIsCanInputMonitoring(prompt: false), // v1.7 t21: the third switch\n"
+    "        remoteLoginOn: isMacOS ? macRemoteLoginOn : null, // 1.9.3: Remote Login (SSH), skippable\n"
+    "        // 1.9.3: Headless access on from Setup (the Settings switch), then Boring Remote's Full Disk Access.\n"
+    "        headlessOn: () => bind.mainGetOptionSync(key: kOptionEnableHeadless) == 'Y',\n"
+    "        turnOnHeadless: () => bind.mainSetOption(key: kOptionEnableHeadless, value: 'Y'),\n"
+    "        fullDiskAccess: isMacOS ? fullDiskAccessGranted : null,\n"
+    "        // 1.9.3: asked after the name: everything, one switch at a time, or just screen and control.\n"
+    "        fullAccess: setupFullChoice(bind.mainGetLocalOption(key: kSetupFullOption)),\n"
+    "        onFullAccess: (on) => bind.mainSetLocalOption(key: kSetupFullOption, value: on ? 'Y' : 'N'),\n"
     "        canControl: () => bind.mainIsProcessTrusted(prompt: false),\n"
     "        switchesNow: boringServeWatch.switchesNow, // v1.7 t31: reads macOS now, and keeps --server caught up\n"
     "        clearSwitches: isMacOS ? boringClearSwitches : null,\n"
@@ -2379,17 +2463,16 @@ T06_SETUP_PAGE = (
     "        // 1.8.1 decision 2: type your own or the service makes one.\n"
     "        generatePassword: () => bind.mainGeneratePermanentPassword(),\n"
     "        setPassword: (p) => bind.mainSetTypedPermanentPassword(password: p),\n"
-    "        passwordOnly: passwordOnly,\n"
-    "        startStep: setupStartStep(bind.mainGetLocalOption(key: kSetupStepOption), screens),\n"
-    "        // v1.7 t21: a welcome on first launch only; Ready is Settings' Access line, green when it is.\n"
-    "        welcome: setupNeeded(bind.mainGetLocalOption(key: kSetupDoneOption)),\n"
+    "        // v1.7 t21: the same checks as Settings' Access; 1.9.2: the background service is a step too.\n"
+    "        thisComputer: () => boringThisComputer(showHelp: false),\n"
     "        readyChecks: boringAccessChecks(),\n"
+    "        // 1.9.3: the License key is the last step, skippable; typed any way (normalizeLicenseKey).\n"
+    "        licenseSet: bind.mainGetLocalOption(key: kBoringLicenseKeyOption).isNotEmpty,\n"
+    "        checkLicense: (k) => bind.mainSetLicenseKey(key: k),\n"
     "        onStep: (i) => bind.mainSetLocalOption(key: kSetupStepOption, value: '$i'),\n"
     "        onDone: () async {\n"
-    "          if (!passwordOnly) {\n"
-    "            await bind.mainSetLocalOption(key: kSetupStepOption, value: '');\n"
-    "            await bind.mainSetLocalOption(key: kSetupDoneOption, value: 'Y');\n"
-    "          }\n"
+    "          await bind.mainSetLocalOption(key: kSetupStepOption, value: '');\n"
+    "          await bind.mainSetLocalOption(key: kSetupDoneOption, value: kSetupDoneValue);\n"
     "          onDone();\n"
     "        },\n"
     "      ),\n"
@@ -2398,7 +2481,12 @@ T06_SETUP_PAGE = (
     "}\n\n")
 T06_FIRST_LAUNCH = (
     "    if (isMacOS && _boringSetup) {\n"
-    "      return _buildBlock(child: boringSetupPage(onDone: () => setState(() => _boringSetup = false)));\n"
+    "      // Held from someone connected in; the way to Home is outside the hold, or the daisy chain stops here.\n"
+    "      return SetupOverHome(\n"
+    "        setupBefore: bind.mainGetLocalOption(key: kSetupDoneOption).isNotEmpty,\n"
+    "        onHome: () => setState(() => _boringSetup = false),\n"
+    "        setup: _buildBlock(child: boringSetupPage(onDone: () => setState(() => _boringSetup = false))),\n"
+    "      );\n"
     "    }\n")
 T06_RUN_AGAIN = (
     "          onRunSetup: () => Navigator.of(context).push(MaterialPageRoute(\n"
@@ -2416,17 +2504,17 @@ T06_FOLDS = {
                                 "import 'package:flutter_hbb/desktop/kit/password.dart';\n"
                                 "import 'package:flutter_hbb/desktop/kit/setup.dart';\n"),
     (HOME, "Mac Home replaces the RustDesk home on Mac"): (
-        "    if (isMacOS) return _buildBlock(child: buildBoringHome(context));\n",
-        T06_FIRST_LAUNCH + "    if (isMacOS) return _buildBlock(child: buildBoringHome(context));\n"),
+        "    if (isMacOS) return buildBoringHome(context);\n",
+        T06_FIRST_LAUNCH + "    if (isMacOS) return buildBoringHome(context);\n"),
     (SETTINGS, "simple Settings wiring"): ("          advanced: [\n", T06_RUN_AGAIN + "          advanced: [\n"),
 }
 PATCHES += [
     (HOME, "class _DesktopHomePageState extends State<DesktopHomePage>\n",
      T06_SETUP_PAGE + "class _DesktopHomePageState extends State<DesktopHomePage>\n",
      "Setup wiring"),
-    (HOME, "  // boring-remote: v1.7 Mac Home. Recents by name; outside the building is Tailscale (ADR 0004), never the ID.\n",
+    (HOME, "  // boring-remote: v1.7 Mac Home. Recents by name, never by ID.\n",
      "  bool _boringSetup = false; // v1.7 t06: first launch shows Setup until it is finished\n\n"
-     "  // boring-remote: v1.7 Mac Home. Recents by name; outside the building is Tailscale (ADR 0004), never the ID.\n",
+     "  // boring-remote: v1.7 Mac Home. Recents by name, never by ID.\n",
      "Setup state"),
     (HOME, "    if (isMacOS) bind.mainLoadRecentPeers(); // Mac Home lists recents\n",
      "    if (isMacOS) bind.mainLoadRecentPeers(); // Mac Home lists recents\n"
@@ -2445,20 +2533,20 @@ PATCHES += [
 # Direct Link 21118 and LAN Discovery 21119; Allow adds the same rule if it is missing. The kit
 # says "computer" for "this Mac" on Windows (KitWords, set once in main()).
 T12_GATES = [
-    "    if (isMacOS) return _buildBlock(child: buildBoringHome(context));\n",  # t01 Home
+    "    if (isMacOS) return buildBoringHome(context);\n",  # t01 Home
     "    if (isMacOS) bind.mainLoadRecentPeers(); // Mac Home lists recents\n",  # t01
     "    if (isMacOS) _boringSetup = setupNeeded(",  # t06 first launch
     "    if (isMacOS && _boringSetup) {\n",  # t06
     "    if (isMacOS) {\n      // Everything but Close goes behind More;",  # t07 toolbar
     "    if (isMacOS && !_boringAdvanced) {\n",  # t09 Settings
-    "        if (isMacOS)\n          TextButton(\n            onPressed: () => setState(() => _boringAdvanced = false),",  # t09
+    "                if (isMacOS)\n                  Align(\n",  # t09 Back to Settings
     "    if (isMacOS && showAccept) {\n",  # t04 approval prompt
 ]
 T12_EDITS = [(g, g.replace("if (isMacOS)", "if (isMacOS || isWindows)", 1)
                .replace("if (isMacOS &&", "if ((isMacOS || isWindows) &&", 1)) for g in T12_GATES] + [
-    ("  final screens = SetupFlow.screenCount(SetupPlatform.mac);\n",  # t06 Setup
-     "  final platform = isWindows ? SetupPlatform.windows : SetupPlatform.mac; // v1.7 t12\n"
-     "  final screens = SetupFlow.screenCount(platform);\n"),
+    ("  // 1.9.2: one list; a step is checked off from what this computer says now.\n",  # t06 Setup
+     "  // 1.9.2: one list; a step is checked off from what this computer says now.\n"
+     "  final platform = isWindows ? SetupPlatform.windows : SetupPlatform.mac; // v1.7 t12\n"),
     ("        platform: SetupPlatform.mac,\n", "        platform: platform,\n"),
     ("        canControl: () => bind.mainIsProcessTrusted(prompt: false),\n",
      "        canControl: () => bind.mainIsProcessTrusted(prompt: false),\n"
@@ -2522,8 +2610,8 @@ PATCHES += [
 # errors in plain words with one next step), the session toolbar and the menus behind More, All
 # settings, the connection window (and Allow no longer minimises it), the Windows install screen.
 # common.dart's boringKit() puts a surface in the kit, with the theme extensions upstream code
-# reads (MyTheme.color, MyTheme.tabbar) in kit tokens. The kit has no light variant, so Mac and
-# Windows always run dark and the Theme card goes. The toolbar's own palette (_ToolbarTheme) moves
+# reads (MyTheme.color, MyTheme.tabbar) in kit tokens. The kit has a light and a dark look
+# (1.9.3); the choice is on the simple Settings page, so upstream's Theme card goes. The toolbar's own palette (_ToolbarTheme) moves
 # to kit tokens on every desktop, as the MyTheme palette above does.
 LOOK_TAB_PAGE = "flutter/lib/desktop/pages/desktop_tab_page.dart"
 LOOK_INSTALL = "flutter/lib/desktop/pages/install_page.dart"
@@ -2534,14 +2622,14 @@ LOOK_GATE = "(isMacOS || isWindows)"
 LOOK_COMMON = (
     "// boring-remote: v1.7 review. The kit for the upstream surfaces Mac and Windows still show,\n"
     "// with the theme extensions upstream code reads (MyTheme.color, MyTheme.tabbar) in kit tokens.\n"
-    "final ThemeData boringKitTheme = kitLook(Kit.theme()).copyWith(extensions: const <ThemeExtension<dynamic>>[\n"
+    "ThemeData get boringKitTheme => kitLook(Kit.theme()).copyWith(extensions: <ThemeExtension<dynamic>>[\n"
     "  ColorThemeExtension(\n"
     "      border: Kit.line,\n"
     "      border2: Kit.line,\n"
     "      border3: Kit.line,\n"
     "      highlight: Kit.glass,\n"
     "      drag_indicator: Kit.muted,\n"
-    "      shadow: Kit.ink,\n"
+    "      shadow: Color(0x40000000),\n"
     "      errorBannerBg: Kit.glass,\n"
     "      me: Kit.ok,\n"
     "      toastBg: Kit.glass,\n"
@@ -2559,6 +2647,17 @@ LOOK_COMMON = (
     "      closeHoverColor: Kit.line,\n"
     "      selectedTabBackgroundColor: Kit.glass),\n"
     "]);\n\n"
+    "/// 1.9.3: puts the kit in the look [mode] asks for and draws this window again. Every window and the\n"
+    "/// connection window run it: at start, on a pick in Settings, and when the system changes.\n"
+    "void boringSetLook(ThemeMode mode) {\n"
+    "  final dark = mode == ThemeMode.dark ||\n"
+    "      (mode == ThemeMode.system &&\n"
+    "          WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.dark);\n"
+    "  if (Kit.dark == dark) return;\n"
+    "  Kit.dark = dark;\n"
+    "  final context = Get.context;\n"
+    "  if (context != null) RefreshWrapper.of(context)?.rebuild();\n"
+    "}\n\n"
     "/// [child] in the kit on Mac and Windows; other platforms keep the upstream look.\n"
     "Widget boringKit(Widget child, {Key? key}) =>\n"
     f"    {LOOK_GATE} ? Theme(key: key, data: boringKitTheme, child: child) : child;\n\n")
@@ -2695,20 +2794,40 @@ PATCHES[:] = [(rel, old, new.replace(*LOOK_ALLOW) if rel == CM_PAGE and isinstan
 if not any(rel == CM_PAGE and LOOK_ALLOW[1] in new for rel, _, new, _ in PATCHES):
     raise SystemExit("rebrand: t04's approval prompt moved; the v1.7 review fold for Allow found nothing")
 PATCHES += [
-    # the kit for upstream surfaces, and Mac and Windows always dark
+    # the kit for upstream surfaces, light or dark (1.9.3)
     (DART_COMMON, "import 'package:flutter_hbb/desktop/widgets/refresh_wrapper.dart';\n",
      "import 'package:flutter_hbb/desktop/widgets/refresh_wrapper.dart';\n"
      "import 'package:flutter_hbb/desktop/kit/kit.dart';\n"
      "import 'package:flutter_hbb/desktop/kit/kit_look.dart';\n", "kit look imports"),
     (DART_COMMON, "class MyTheme {\n  MyTheme._();\n", LOOK_COMMON + "class MyTheme {\n  MyTheme._();\n",
      "boringKit: an upstream surface in the kit"),
-    (DART_COMMON, "  static ThemeMode getThemeModePreference() {\n    return themeModeFromString(",
-     "  static ThemeMode getThemeModePreference() {\n"
-     f"    if {LOOK_GATE} return ThemeMode.dark; // boring-remote: the kit is dark (v1.7 review)\n"
-     "    return themeModeFromString(", "Mac and Windows always run the dark kit"),
+    (DART_COMMON, "    Get.changeThemeMode(mode);\n    if (desktopType == DesktopType.main ||",
+     "    Get.changeThemeMode(mode);\n"
+     "    boringSetLook(mode); // boring-remote: 1.9.3, the kit follows\n"
+     "    if (desktopType == DesktopType.main ||", "a picked look reaches the kit"),
+    (DART_COMMON, "  final userPreference = MyTheme.getThemeModePreference();\n  if (userPreference != ThemeMode.system) {\n"
+     "    if (isMacOS) {\n      await RdPlatformChannel.instance.changeSystemWindowTheme(\n"
+     "          userPreference == ThemeMode.light\n",
+     "  // boring-remote: 1.9.3: always the look the kit is in, so going back to Automatic moves the title bar too.\n"
+     "  {\n"
+     "    if (isMacOS) {\n      await RdPlatformChannel.instance.changeSystemWindowTheme(\n"
+     "          !Kit.dark\n", "the title bar follows the kit"),
+    ("flutter/lib/main.dart", "  final botToastBuilder = BotToastInit();\n  runApp(RefreshWrapper(\n",
+     "  boringSetLook(themeMode); // boring-remote: 1.9.3\n"
+     "  final botToastBuilder = BotToastInit();\n  runApp(RefreshWrapper(\n", "a session or connection window opens in the look"),
+    ("flutter/lib/main.dart", "    super.initState();\n    WidgetsBinding.instance.window.onPlatformBrightnessChanged = () {\n",
+     "    super.initState();\n    boringSetLook(MyTheme.currentThemeMode()); // boring-remote: 1.9.3\n"
+     "    WidgetsBinding.instance.window.onPlatformBrightnessChanged = () {\n", "the main window opens in the look"),
+    ("flutter/lib/main.dart", "      Get.changeThemeMode(to);\n",
+     "      Get.changeThemeMode(to);\n      boringSetLook(to); // boring-remote: 1.9.3\n", "Automatic follows the system"),
+    ("flutter/lib/main.dart", "      darkTheme: MyTheme.darkTheme,\n      themeMode: themeMode,\n",
+     f"      darkTheme: {LOOK_GATE} ? boringKitTheme : MyTheme.darkTheme,\n      themeMode: themeMode,\n", "dark windows in the kit"),
+    ("flutter/lib/main.dart", "          darkTheme: MyTheme.darkTheme,\n          themeMode: MyTheme.currentThemeMode(),\n",
+     f"          darkTheme: {LOOK_GATE} ? boringKitTheme : MyTheme.darkTheme,\n          themeMode: MyTheme.currentThemeMode(),\n",
+     "the dark main window in the kit"),
     (SETTINGS, "  Widget theme() {\n    final current = MyTheme.getThemeModePreference().toShortString();\n",
      "  Widget theme() {\n"
-     f"    if {LOOK_GATE} return const Offstage(); // boring-remote: the kit is always dark\n"
+     f"    if {LOOK_GATE} return const Offstage(); // boring-remote: Appearance is on the simple page (1.9.3)\n"
      "    final current = MyTheme.getThemeModePreference().toShortString();\n", "no Theme card on Mac and Windows"),
     # dialogs: every overlay dialog in the kit, connection messages in plain words
     (DART_COMMON, "                  onPointerUp: (_) => innerClicked = true,\n"
@@ -2751,12 +2870,42 @@ PATCHES += [
      "  static const Color hoverRedColor = Colors.red;\n",
      "  // boring-remote: v1.7 review: toolbar and More icons in kit tokens (a coral fill marks\n"
      "  // recording or a call to end; it never sits under text).\n"
-     "  static const Color blueColor = Kit.glass;\n"
-     "  static const Color hoverBlueColor = Kit.line;\n"
-     "  static Color inactiveColor = Kit.panel;\n"
-     "  static Color hoverInactiveColor = Kit.glass;\n\n"
+     "  static Color get blueColor => Kit.glass;\n"
+     "  static Color get hoverBlueColor => Kit.line;\n"
+     "  static Color get inactiveColor => Kit.panel;\n"
+     "  static Color get hoverInactiveColor => Kit.glass;\n\n"
      "  static const Color redColor = Kit.coral;\n"
      "  static const Color hoverRedColor = Kit.coral;\n", "toolbar palette in kit tokens"),
+    # upstream's white icons and labels would be white on white in the light look.
+    (T07_TOOLBAR, "                colorFilter:\n                    const ColorFilter.mode(Colors.white, BlendMode.srcIn),\n",
+     "                colorFilter:\n                    ColorFilter.mode(Kit.paper, BlendMode.srcIn),\n",
+     "toolbar display icon in the kit's text colour"),
+    (T07_TOOLBAR, "ColorFilter.mode(Colors.white, BlendMode.srcIn)", "ColorFilter.mode(Kit.paper, BlendMode.srcIn)",
+     "toolbar icons in the kit's text colour"),
+    (T07_TOOLBAR, "                style: const TextStyle(\n                  color: Colors.black,\n",
+     "                style: TextStyle(\n                  color: Kit.ink,\n", "toolbar display number on its icon"),
+    (T07_TOOLBAR, "ColorFilter.mode(_ToolbarTheme.blueColor, BlendMode.srcIn)",
+     "ColorFilter.mode(Kit.paper, BlendMode.srcIn)", "collapsed toolbar display icon"),
+    (T07_TOOLBAR, "globalMonitorsWidget(width, Colors.white, Colors.black38)",
+     "globalMonitorsWidget(width, Kit.ink, Kit.paper)", "monitor map: the current one"),
+    (T07_TOOLBAR, "                width, Colors.white, _ToolbarTheme.blueColor);",
+     "                width, Kit.ink, Kit.paper);", "all monitors: the current one"),
+    (T07_TOOLBAR, "color: display.value == i ? activeBgColor : Colors.white,",
+     "color: display.value == i ? activeBgColor : Kit.muted,", "monitor map: the others"),
+    (DART_COMMON, "static const Color darkGray = Color.fromARGB(255, 148, 148, 148);",
+     "static Color get darkGray => Kit.muted;", "small grey text reads on the kit"),
+    # darkGray follows the look, so the phone pages (compiled in, never shown here) can't hold it in a const
+    ("flutter/lib/mobile/pages/connection_page.dart", "helperStyle: const TextStyle(", "helperStyle: TextStyle(", "darkGray not const"),
+    ("flutter/lib/mobile/pages/connection_page.dart", "labelStyle: const TextStyle(", "labelStyle: TextStyle(", "darkGray not const"),
+    ("flutter/lib/mobile/pages/connection_page.dart", "icon: const Icon(Icons.arrow_forward,", "icon: Icon(Icons.arrow_forward,",
+     "darkGray not const"),
+    ("flutter/lib/mobile/pages/server_page.dart", "const TextStyle(fontSize: 12, color: MyTheme.darkGray)",
+     "TextStyle(fontSize: 12, color: MyTheme.darkGray)", "darkGray not const"),
+    ("flutter/lib/mobile/pages/server_page.dart", "style: const TextStyle(color: MyTheme.darkGray)",
+     "style: TextStyle(color: MyTheme.darkGray)", "darkGray not const"),
+    (T07_TOOLBAR, "{Color hoverColor = _ToolbarTheme.blueColor}) {\n", "{Color? hoverColor}) {\n", "toolbar hover follows the look"),
+    (T07_TOOLBAR, "(bgColor ?? hoverColor).withOpacity(0.15)",
+     "(bgColor ?? hoverColor ?? _ToolbarTheme.blueColor).withOpacity(0.15)", "toolbar hover follows the look (fallback)"),
 ] + [
     p for page in LOOK_REMOTE_PAGES for p in (
         (page, "    remoteToolbar(BuildContext context) => RemoteToolbar(\n",
@@ -2843,6 +2992,11 @@ PATCHES += [
      "                              style: TextStyle(\n"
      f"                                color: {LOOK_GATE} ? Kit.muted : Colors.white,\n"
      f"                                fontSize: {LOOK_GATE} ? 12 : 8,\n", "chat time 12px floor"),
+    (LOOK_CHAT, "                      textColor: Colors.white,\n",
+     f"                      textColor: {LOOK_GATE} ? Kit.paper : Colors.white,\n", "chat text on the kit"),
+    (LOOK_CHAT, "                                style: TextStyle(color: Colors.white)),\n",
+     f"                                style: TextStyle(color: {LOOK_GATE} ? Kit.paper : Colors.white)),\n",
+     "chat message text on the kit"),
     # Windows install screen
     (LOOK_INSTALL, "import 'package:flutter_hbb/models/state_model.dart';\n",
      "import 'package:flutter_hbb/models/state_model.dart';\n"
@@ -2903,7 +3057,13 @@ T17_ACCESS_CHECKS = (
     "Future<bool> boringJobRunning(String job) => Process.run('launchctl', ['print', job])\n"
     "    .then((r) => r.exitCode == 0 && agentRunning('${r.stdout}'))\n"
     "    .catchError((_) => false);\n"
+    "// 1.8.3 (Windows): the BoringRemote service is running (sc query).\n"
+    "Future<bool> boringWindowsServiceRunning() => Process.run('sc', ['query', 'BoringRemote'])\n"
+    "    .then((r) => '${r.stdout}'.contains('RUNNING'))\n"
+    "    .catchError((_) => false);\n"
     "Future<bool> boringServiceDown() async {\n"
+    "  // 1.8.3 (ticket 24): on Windows, Remote access left off or the service gone or stopped.\n"
+    "  if (isWindows) return mainGetBoolOptionSync(kOptionStopService) || !await boringWindowsServiceRunning();\n"
     "  if (!isMacOS) return false;\n"
     "  // 1.8.2: stop-service left on (an older Quit or Stop) keeps it off the servers: said here too.\n"
     "  if (mainGetBoolOptionSync(kOptionStopService)) return true;\n"
@@ -2917,6 +3077,8 @@ T17_ACCESS_CHECKS = (
     "  // 1.8.2: Start it means Remote access on (the running service hears it now; the repair also takes\n"
     "  // it out of the user's and root's config files, in case none is running).\n"
     "  await mainSetBoolOption(kOptionStopService, false);\n"
+    "  // 1.8.3 (Windows): turning it on is the repair: set_option reinstalls a missing or stopped service.\n"
+    "  if (isWindows) return !await boringServiceDown();\n"
     "  final ok = await bind.mainBoringRepairService();\n"
     "  boringServeWatch.forget();\n"
     "  return ok && !await boringServiceDown();\n"
@@ -2955,9 +3117,6 @@ T17_ACCESS_CHECKS = (
     "      read: () async => bind.mainIsInstalledDaemon(prompt: false) && !stopped(),\n"
     "      fix: turnOn);\n"
     "  if (isWindows) {\n"
-    "    Future<bool> running() => Process.run('sc', ['query', 'BoringRemote'])\n"
-    "        .then((r) => '${r.stdout}'.contains('RUNNING'))\n"
-    "        .catchError((_) => false);\n"
     "    return [\n"
     "      AccessCheck(\n"
     "          label: AccessWords.reach,\n"
@@ -2968,7 +3127,7 @@ T17_ACCESS_CHECKS = (
     "          fix: () => Process.run('powershell', windowsRuleAddArgs(Platform.resolvedExecutable))\n"
     "              .then<void>((_) {}).catchError((e) => debugPrint('Access: $e'))),\n"
     "      on,\n"
-    "      AccessCheck(label: AccessWords.running, why: AccessWords.runningWhy, read: running, fix: turnOn),\n"
+    "      AccessCheck(label: AccessWords.running, why: AccessWords.runningWhy, read: boringWindowsServiceRunning, fix: turnOn),\n"
     "      AccessCheck(label: AccessWords.listening, why: AccessWords.listeningWhy, read: listening, fix: turnOn),\n"
     "    ];\n"
     "  }\n"
@@ -4515,6 +4674,26 @@ PATCHES += [
     ("src/ipc.rs", _SET_PW, _SET_PW + CLEAR_MARKER, "any other password write clears the Hosted marker"),
 ]
 
+# --- 1.9.2: Home shows this computer's password behind an eye -----------------------------------
+# libs/base/src/shown_password.rs (the copy, in the person's own secure storage) and password_lock's
+# `shown` are ours. The daemon answers how many sessions are open, so it never shows during one.
+SHOWN_MOD = "pub mod shown_password; // boring-remote (1.9.2): Home's eye\n"
+SHOWN_DEP = "security-framework = \"=2.10.0\" # boring-remote (1.9.2): the login Keychain, for shown_password\n"
+_VOICE_ARM = ('                } else if name == "voice-call-input" {\n'
+              "                    value = crate::audio_service::get_voice_call_input_device();\n")
+SESSIONS_ARM = ("                } else if name == crate::password_lock::SESSIONS_CONFIG {\n"
+                "                    value = Some(crate::password_lock::authed_sessions().to_string());\n")
+_LOCK_BASE = ' "protobuf-codegen",\n "serde 1.0.228",\n "serde_derive",\n'
+PATCHES += [
+    (BASE_LIB, T30_MOD, T30_MOD + SHOWN_MOD, "base: shown_password module (1.9.2)"),
+    (BASE_TOML, "osascript = \"0.3\"\n", "osascript = \"0.3\"\n" + SHOWN_DEP, "base reads the login Keychain (1.9.2)"),
+    (BASE_TOML, "    \"fileapi\",\n", "    \"dpapi\",\n    \"fileapi\",\n", "base uses DPAPI (1.9.2)"),
+    (BASE_TOML, "    \"winbase\",\n", "    \"winbase\",\n    \"wincrypt\",\n", "base uses DPAPI's types (1.9.2)"),
+    (CARGO_LOCK, _LOCK_BASE, _LOCK_BASE.replace(' "serde 1', ' "security-framework 2.10.0",\n "serde 1'),
+     "lock: base uses security-framework (1.9.2)"),
+    ("src/ipc.rs", _VOICE_ARM, SESSIONS_ARM + _VOICE_ARM, "the daemon says how many sessions are open (1.9.2)"),
+]
+
 # --- 1.8.1: owner decisions 2 and 3, and a refusal that stays on screen -----------------------------
 # Decision 2: a typed permanent password counts the same as a generated one. The bridge call checks
 # it against src/password_lock.rs typed_password_problem (words for the person typing), and the
@@ -4527,6 +4706,13 @@ TYPED_FFI = (
     "    return crate::password_lock::set_typed(password);\n"
     "    #[cfg(target_os = \"ios\")]\n"
     "    String::from(\"Not on iPhone or iPad\")\n"
+    "}\n\n"
+    "/// boring-remote (1.9.2): Home's eye. \"ok:<password>\", or why not (src/password_lock.rs). Never logged.\n"
+    "pub fn main_shown_password() -> String {\n"
+    "    #[cfg(not(any(target_os = \"android\", target_os = \"ios\")))]\n"
+    "    return crate::password_lock::shown();\n"
+    "    #[cfg(any(target_os = \"android\", target_os = \"ios\"))]\n"
+    "    String::new()\n"
     "}\n\n"
     "/// boring-remote (1.8.1): the background service isn't running; one admin prompt reinstalls and\n"
     "/// starts it (base::bundle_move::repair, install-update.sh --repair). Mac only.\n"
@@ -4630,9 +4816,10 @@ PATCHES += [
 # either: the service reads the option and stops letting computers in, plists and jobs untouched.
 _TRAY_LABEL = '        Some(MenuItem::new(translate("Stop service".to_owned()), true, None))\n'
 TRAY_LABEL = (
-    "        // boring-remote (1.8.2): on macOS this is Quit, the menu bar icon only.\n"
+    "        // boring-remote (1.8.2): on macOS this is Quit, the menu bar icon only. 1.8.3: on Windows too,\n"
+    "        // the tray icon only (ticket 24).\n"
     "        Some(MenuItem::new(\n"
-    "            translate(if cfg!(target_os = \"macos\") { \"Quit\" } else { \"Stop service\" }.to_owned()),\n"
+    "            translate(if cfg!(any(target_os = \"macos\", target_os = \"windows\")) { \"Quit\" } else { \"Stop service\" }.to_owned()),\n"
     "            true,\n"
     "            None,\n"
     "        ))\n")
@@ -4642,12 +4829,13 @@ _TRAY_QUIT = ("                    if !crate::platform::uninstall_service(false,
 TRAY_QUIT = (
     "                    // boring-remote (1.8.2): on macOS Quit closes the menu bar icon only. The\n"
     "                    // background service keeps running and this Mac stays reachable; nothing here\n"
-    "                    // touches its launchd plists (uninstall.scpt deletes them).\n"
-    "                    #[cfg(target_os = \"macos\")]\n"
+    "                    // touches its launchd plists (uninstall.scpt deletes them). 1.8.3: on Windows\n"
+    "                    // too: Quit closes the tray icon only and never runs sc stop + sc delete (ticket 24).\n"
+    "                    #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
     "                    {\n"
     "                        *control_flow = ControlFlow::Exit;\n"
     "                    }\n"
-    "                    #[cfg(not(target_os = \"macos\"))]\n"
+    "                    #[cfg(not(any(target_os = \"macos\", target_os = \"windows\")))]\n"
     "                    if !crate::platform::uninstall_service(false, false) {\n"
     "                        *control_flow = ControlFlow::Exit;\n"
     "                    }\n")
@@ -4662,10 +4850,330 @@ STOP_MAC = (
     "        // boring-remote (1.8.2): on macOS Remote access off is the option alone. The service reads\n"
     "        // it and stops letting computers in; its launchd plists and jobs stay, so on again needs\n"
     "        // no admin prompt and nothing can leave a Mac uninstalled.\n")
+# --- 1.8.3: Windows keeps its service too (ticket 24) ---------------------------------------------
+# On Windows uninstall_service is sc stop + sc delete + exit, so the tray's Stop service and Remote
+# access off both deleted the BoringRemote service. TRAY_LABEL/TRAY_QUIT above now cover Windows. Off
+# is the option alone (registration and Direct Link stop on stop-service; the SYSTEM service hears it
+# over IPC). On again reinstalls the service only when it's installed but not running (gone or
+# stopped), with one UAC prompt; Linux keeps upstream's block.
+_STOP_WIN = ("        #[cfg(any(target_os = \"windows\", target_os = \"linux\"))]\n"
+             "        {\n"
+             "            if crate::platform::is_installed() {\n"
+             "                if value == \"Y\" {\n"
+             "                    if crate::platform::uninstall_service(true, false) {\n")
+STOP_WIN = (
+    "        // boring-remote (1.8.3): on Windows Remote access off is the option alone, never sc delete.\n"
+    "        // On again puts the service back when it's gone or stopped (one UAC prompt), then the option.\n"
+    "        #[cfg(target_os = \"windows\")]\n"
+    "        {\n"
+    "            if value != \"Y\"\n"
+    "                && crate::platform::is_installed()\n"
+    "                && !crate::platform::is_self_service_running()\n"
+    "            {\n"
+    "                if crate::platform::install_service() {\n"
+    "                    return;\n"
+    "                }\n"
+    "            }\n"
+    "        }\n"
+    "        #[cfg(target_os = \"linux\")]\n"
+    "        {\n"
+    "            if crate::platform::is_installed() {\n"
+    "                if value == \"Y\" {\n"
+    "                    if crate::platform::uninstall_service(true, false) {\n")
 PATCHES += [
-    ("src/tray.rs", _TRAY_LABEL, TRAY_LABEL, "macOS tray item is Quit (1.8.2)"),
-    ("src/tray.rs", _TRAY_QUIT, TRAY_QUIT, "macOS tray Quit never uninstalls the service (1.8.2)"),
+    ("src/tray.rs", _TRAY_LABEL, TRAY_LABEL, "macOS and Windows tray item is Quit (1.8.2, 1.8.3)"),
+    ("src/tray.rs", _TRAY_QUIT, TRAY_QUIT, "macOS and Windows tray Quit never uninstalls the service (1.8.2, 1.8.3)"),
     ("src/ui_interface.rs", _STOP_MAC, STOP_MAC, "macOS Remote access off never uninstalls the service (1.8.2)"),
+    ("src/ui_interface.rs", _STOP_WIN, STOP_WIN, "Windows Remote access off never uninstalls the service (1.8.3)"),
+]
+
+# --- 1.9.0: Headless access (ADR 0006) -----------------------------------------------------------
+# A Controller runs `--headless <verb>` with no window anywhere; the Target answers only with its
+# Headless access switch on (enable-headless, default off: src/headless.rs). The verbs live in
+# src/headless/cli.rs (Controller) and src/headless/target.rs (Target); upstream files get thin hooks
+# only. A headless session logs in as a file-transfer session marked boring_headless, so the Target
+# never starts screen capture, and the existing file-transfer messages serve get/put later.
+# Protocol: one LoginRequest field and the run-command messages, numbered far from upstream's like
+# ticket 06's. check.py undoes these too before hashing, and pins their lines (HEADLESS_PROTO).
+HEADLESS_LOGIN_FIELD = (
+    "  // boring-remote (1.9.0, ADR 0006): a headless session (src/headless.rs). An older Target\n"
+    "  // ignores it and the Controller refuses that Target (no boring_headless in PeerInfo).\n"
+    "  bool boring_headless = 1002;\n")
+HEADLESS_UNION = (
+    "    // boring-remote (1.9.0, ADR 0006): headless run-command messages (src/headless/).\n"
+    "    HeadlessRun boring_headless_run = 1000;\n"
+    "    HeadlessInput boring_headless_input = 1001;\n"
+    "    HeadlessOutput boring_headless_output = 1002;\n"
+    "    HeadlessExit boring_headless_exit = 1003;\n")
+HEADLESS_MESSAGES = (
+    "\n"
+    "// boring-remote (1.9.0, ADR 0006): run one command on a Target, plain pipes, no PTY.\n"
+    "// Controller -> Target: HeadlessRun, then HeadlessInput chunks (stdin, eof last).\n"
+    "// Target -> Controller: HeadlessOutput chunks as they come, then one HeadlessExit.\n"
+    "message HeadlessRun {\n"
+    "  repeated string argv = 1;\n"
+    "  uint32 timeout_secs = 2;  // 0: the Target's default\n"
+    "  bool stdin = 3;           // HeadlessInput follows; otherwise stdin is empty\n"
+    "}\n"
+    "\n"
+    "message HeadlessInput {\n"
+    "  bytes data = 1;\n"
+    "  bool eof = 2;\n"
+    "}\n"
+    "\n"
+    "message HeadlessOutput {\n"
+    "  bool stderr = 1;\n"
+    "  bytes data = 2;\n"
+    "}\n"
+    "\n"
+    "message HeadlessExit {\n"
+    "  int32 code = 1;\n"
+    "  bool timed_out = 2;  // killed on the Target after timeout_secs\n"
+    "  string refused = 3;  // why it never ran; code is then meaningless\n"
+    "}\n")
+# Field order in a .proto is free, so the field goes at LoginRequest's top: PROTO_PATCH owns its end.
+_LOGIN_TOP = "message LoginRequest {\n  string username = 1;\n"
+_MESSAGE_END = "    PortForwardChannel port_forward_channel = 33;\n  }\n}\n"
+HEADLESS_PROTO = [
+    ("libs/base/protos/message.proto", _LOGIN_TOP, _LOGIN_TOP + HEADLESS_LOGIN_FIELD,
+     "LoginRequest marks a headless session (1.9.0)"),
+    ("libs/base/protos/message.proto", _MESSAGE_END,
+     "    PortForwardChannel port_forward_channel = 33;\n" + HEADLESS_UNION + "  }\n}\n" + HEADLESS_MESSAGES,
+     "headless run-command messages (1.9.0)"),
+]
+_ARGS_DONE = ("        i += 1;\n"
+              "    }\n"
+              "    #[cfg(any(target_os = \"linux\", target_os = \"windows\"))]\n"
+              "    if args.is_empty() {\n")
+HEADLESS_MAIN = ("    // boring-remote (1.9.0, ADR 0006): --headless <verb> runs one verb and exits, no UI.\n"
+                 "    #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+                 "    if args.first().map(String::as_str) == Some(\"--headless\") {\n"
+                 "        std::process::exit(crate::headless::cli::main(&args[1..]));\n"
+                 "    }\n")
+_LINK_IDS = "    pub boring_link_ids: Vec<(std::net::SocketAddr, String)>,\n"
+HEADLESS_LC_FIELD = ("    /// boring-remote (1.9.0, ADR 0006): this login is a headless session (src/headless/cli.rs).\n"
+                     "    pub boring_headless: bool,\n")
+_LOGIN_BUILT = ("        let mut msg_out = Message::new();\n"
+                "        msg_out.set_login_request(lr);\n")
+HEADLESS_LR = "        lr.boring_headless = self.boring_headless; // boring-remote (1.9.0, ADR 0006)\n"
+# Every way into a session ends in send_logon_response_and_keep_alive (a password, Allow, switching
+# sides): a headless login is refused there, after its password and before it is let in, beside t04's
+# always-ask gate. So a caller without the password learns nothing about the switch, a wrong password
+# counts toward the lockout like any other, and switching sides can't open a headless session.
+HEADLESS_ADMIT = (
+    "        // boring-remote (1.9.0, ADR 0006): a headless login gets in only as a command, file move\n"
+    "        // or tunnel, with Headless access on and someone logged in (src/headless/target.rs).\n"
+    "        #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+    "        if let Some(why) = crate::headless::target::refusal(&self.lr) {\n"
+    "            self.send_login_error(why).await;\n"
+    "            sleep(1.).await;\n"
+    "            return false;\n"
+    "        }\n")
+_ADDITIONS_DONE = ("        #[cfg(any(target_os = \"linux\", target_os = \"windows\", target_os = \"macos\"))]\n"
+                   "        if !platform_additions.is_empty() {\n")
+HEADLESS_PEER_FLAG = (
+    "        // boring-remote (1.9.0, ADR 0006): tells a headless Controller this Target serves it.\n"
+    "        #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+    "        if self.lr.boring_headless {\n"
+    "            platform_additions.insert(crate::headless::PEER_FLAG.into(), json!(true));\n"
+    "        }\n")
+_CONNECT_PLAN_MOD = "mod connect_plan; // boring-remote: a Machine ID's Direct Link first, Hosted after (ticket 08)\n"
+HEADLESS_MOD = ("#[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+                "mod headless; // boring-remote: Headless access (1.9.0, ADR 0006)\n")
+PATCHES += HEADLESS_PROTO + [
+    ("src/lib.rs", _CONNECT_PLAN_MOD, _CONNECT_PLAN_MOD + HEADLESS_MOD, "headless access module (1.9.0)"),
+    ("src/core_main.rs", _ARGS_DONE, _ARGS_DONE.replace("    #[cfg", HEADLESS_MAIN + "    #[cfg", 1),
+     "--headless <verb> runs before anything else starts (1.9.0)"),
+    ("src/client.rs", _LINK_IDS, _LINK_IDS + HEADLESS_LC_FIELD, "the login config knows a headless session (1.9.0)"),
+    ("src/client.rs", _LOGIN_BUILT, HEADLESS_LR + _LOGIN_BUILT, "a headless login says so (1.9.0)"),
+    ("src/server/connection.rs", T04_ALWAYS_ASK_GATE, T04_ALWAYS_ASK_GATE + HEADLESS_ADMIT,
+     "a headless login is refused where every login is let in (1.9.0)"),
+    ("src/server/connection.rs", _ADDITIONS_DONE, HEADLESS_PEER_FLAG + _ADDITIONS_DONE,
+     "a headless session's PeerInfo says the Target serves it (1.9.0)"),
+]
+
+# A headless session on the Target (src/headless/target.rs Session, a field of the connection): its
+# commands, their stdin and its file moves (get/put) go there from one hook, in the server process
+# and never the connection manager (a headless session has none). Ahead of the scope check, which
+# would refuse a run on a file-transfer session; a file move is in that session's scope anyway.
+# Dropped with the connection, it kills a command still running.
+_FIELD_READ_DIR = "    delayed_read_dir: Option<(String, bool)>,\n"
+_INIT_READ_DIR = "            delayed_read_dir: None,\n"
+HEADLESS_SESSION_FIELD = ("    #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+                          "    boring_headless: crate::headless::target::Session, // boring-remote (1.9.0)\n")
+HEADLESS_SESSION_INIT = ("            #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+                         "            boring_headless: Default::default(),\n")
+_AUTHED_TOP = ("        if self.authorized {\n"
+               "            if matches!(msg.union.as_ref(), Some(message::Union::LoginRequest(_))) {\n"
+               "                return true;\n"
+               "            }\n")
+HEADLESS_SESSION = (
+    "            // boring-remote (1.9.0, ADR 0006): a headless session's commands and file moves.\n"
+    "            #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+    "            if crate::headless::target::Session::wants(&self.lr, &msg) {\n"
+    "                let mut inner = self.inner.clone();\n"
+    "                self.boring_headless.take(&self.lr, msg, move |m| inner.send(m));\n"
+    "                return true;\n"
+    "            }\n")
+# Switching Headless access off ends the headless sessions already open, on the connection's own
+# one-second timer (beside t04's always-ask check there), not when they end on their own.
+_PORTABLE_CHECK = ("                    #[cfg(windows)]\n"
+                   "                    conn.portable_check();\n")
+HEADLESS_OFF_ENDS = (
+    "                    // boring-remote (1.9.0, ADR 0006): Headless access switched off ends its sessions.\n"
+    "                    #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+    "                    if conn.lr.boring_headless && !crate::headless::enabled() {\n"
+    "                        conn.send_close_reason_no_retry(crate::headless::OFF_ERROR).await;\n"
+    "                        conn.on_close(\"Headless access off\", true).await;\n"
+    "                        break;\n"
+    "                    }\n")
+PATCHES += [
+    ("src/server/connection.rs", _FIELD_READ_DIR, _FIELD_READ_DIR + HEADLESS_SESSION_FIELD,
+     "a headless session holds its commands and file moves (1.9.0)"),
+    ("src/server/connection.rs", _INIT_READ_DIR, _INIT_READ_DIR + HEADLESS_SESSION_INIT,
+     "a headless session starts with nothing running (1.9.0)"),
+    ("src/server/connection.rs", _AUTHED_TOP, _AUTHED_TOP + HEADLESS_SESSION,
+     "a headless session's commands and file moves skip the connection manager (1.9.0)"),
+    ("src/server/connection.rs", _PORTABLE_CHECK, HEADLESS_OFF_ENDS + _PORTABLE_CHECK,
+     "Headless access switched off ends its open sessions (1.9.0)"),
+]
+
+# The boring-remote command (ticket 10): on a Mac, every start of the window or the --server agent
+# writes ~/.local/bin/boring-remote (src/headless/wrapper.rs), as the logged-in user. No admin prompt,
+# and an Update restarts the agent from the new bundle, which rewrites it. After logging is up (and
+# t20's crash hook), anchored on upstream's next line rather than on t20's own.
+_LINUX_URI = "\n    // linux uni (url) go here.\n"
+HEADLESS_WRAPPER = (
+    "    // boring-remote (1.9.0, ADR 0006): the boring-remote command (src/headless/wrapper.rs).\n"
+    "    #[cfg(target_os = \"macos\")]\n"
+    "    crate::headless::wrapper::on_start(&args);\n")
+PATCHES += [
+    ("src/core_main.rs", _LINUX_URI, HEADLESS_WRAPPER + _LINUX_URI,
+     "the window and the agent write the boring-remote command (1.9.0)"),
+]
+
+# The boring-remote command on Windows (ticket 08; the .cmd is ticket 10's): the Windows build puts
+# boring/headless/boring-remote.cmd beside BoringRemote.exe, so the MSI (preprocess.py takes every file
+# in that folder) installs it there. The MSI leaves PATH alone: the RUNBOOK gives the full path. The
+# command's name is src/headless.rs COMMAND; the .cmd's file name follows it.
+HEADLESS_COMMAND = "boring-remote"
+_WIN_DLL_COPIED = ("    shutil.copy2('target/release/deps/dylib_virtual_display.dll',\n"
+                   "                 flutter_build_dir_2)\n")
+HEADLESS_WIN_CMD = (f"    # boring-remote (1.9.0, ADR 0006): the {HEADLESS_COMMAND} command, beside the exe.\n"
+                    f"    shutil.copy2('boring/headless/{HEADLESS_COMMAND}.cmd', flutter_build_dir_2)\n")
+PATCHES += [
+    ("build.py", _WIN_DLL_COPIED, _WIN_DLL_COPIED + HEADLESS_WIN_CMD,
+     "the Windows build puts boring-remote.cmd beside the exe (1.9.0)"),
+]
+
+# Settings switch (ticket 07): Settings > Security > Advanced > Headless access (for scripts), and on
+# a Mac its Full Disk Access step (flutter/lib/desktop/kit/headless.dart). It sets enable-headless
+# through the normal option path (Data::Options to the service), which a remote screen session
+# can use too: it's not one of password_lock's SECURITY_OPTIONS. 1.9.1 (ticket 13): under it, ssh's
+# own Full Disk Access step (Sharing > Remote Login ⓘ), Mac only like the app's. 1.9.1 (ticket 14): an
+# Advanced mode switch shows it all as a checklist; a local option (bind.mainSetLocalOption), so the
+# lock doesn't hold it and a remote session can't set it. The checklist polls at the kit's default.
+HEADLESS_SETTINGS = (
+    "            // boring-remote (1.9.0 t07, 1.9.1 t14): Advanced mode > Headless access. Outside the\n"
+    "            // lock's block so Advanced mode still flips; the Headless switch takes the lock itself.\n"
+    "            Row(children: [\n"
+    "              Flexible(\n"
+    "                child: SizedBox(\n"
+    "                  width: _kCardFixedWidth,\n"
+    "                  child: HeadlessAccessSection(\n"
+    "                    on: bind.mainGetOptionSync(key: kOptionEnableHeadless) == 'Y',\n"
+    "                    onChanged: (on) => bind.mainSetOption(key: kOptionEnableHeadless, value: on ? 'Y' : 'N'),\n"
+    "                    locked: locked,\n"
+    "                    fullDiskAccess: isMacOS ? fullDiskAccessGranted : null,\n"
+    "                    openFullDiskAccess: () => launchUrlString(kFullDiskAccessPane),\n"
+    "                    sshFullDiskAccess: isMacOS ? sshFullDiskAccessOn : null,\n"
+    "                    openSharing: () => launchUrlString(kSharingPane),\n"
+    "                    advanced: advancedModeOn(bind.mainGetLocalOption(key: kOptionAdvancedMode),\n"
+    "                        headless: bind.mainGetOptionSync(key: kOptionEnableHeadless) == 'Y'),\n"
+    "                    onAdvancedChanged: (on) => bind.mainSetLocalOption(key: kOptionAdvancedMode, value: on ? 'Y' : 'N'),\n"
+    "                  ),\n"
+    "                ).marginOnly(left: _kCardLeftMargin + _kContentHMargin, top: 15),\n"
+    "              ),\n"
+    "            ]),\n")
+_SAFETY_MORE = "                more(context),\n              ]),\n            ),\n"
+_SERVER_MODEL_IMPORT = "import 'package:flutter_hbb/models/server_model.dart';\n"
+PATCHES += [
+    (SETTINGS, _SERVER_MODEL_IMPORT,
+     _SERVER_MODEL_IMPORT + "import 'package:flutter_hbb/desktop/kit/headless.dart'; // boring-remote (1.9.0 t07)\n",
+     "Headless access switch import (1.9.0)"),
+    (SETTINGS, _SAFETY_MORE, _SAFETY_MORE + HEADLESS_SETTINGS,
+     "Security > Advanced > Headless access switch (1.9.0)"),
+]
+
+# Headless tunnel (ticket 04): a headless port-forward login reaches the Target's own localhost
+# only; a screen session's keeps upstream's any-host behavior (src/headless/target/tunnel.rs).
+_PF_TARGET = "                    let (addr, _is_rdp) = Self::normalize_port_forward_target(&mut pf);\n"
+HEADLESS_TUNNEL_LOCAL = (
+    "                    // boring-remote (1.9.0, ADR 0006): a headless tunnel reaches this Target's own\n"
+    "                    // localhost only.\n"
+    "                    #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+    "                    if let Some(why) =\n"
+    "                        crate::headless::target::tunnel::refusal(lr.boring_headless, &pf)\n"
+    "                    {\n"
+    "                        self.send_login_error(why).await;\n"
+    "                        sleep(1.).await;\n"
+    "                        return false;\n"
+    "                    }\n")
+PATCHES += [
+    ("src/server/connection.rs", _PF_TARGET, _PF_TARGET + HEADLESS_TUNNEL_LOCAL,
+     "a headless tunnel reaches the Target's own localhost only (1.9.0)"),
+]
+
+# Quiet + logged (ticket 03): a headless session never asks for the connection-manager window (no
+# Login to the CM, no `--cm` started); a screen session still does. Every headless session and
+# every Headless access switch change goes into the Command log (src/headless/record.rs,
+# command_log.rs). Each hook is its own insertion beside upstream lines, never inside another
+# ticket's patch.
+_START_CM = "    fn try_start_cm(&mut self, peer_id: String, name: String, authorized: bool) {\n"
+HEADLESS_QUIET_CM = (
+    "        // boring-remote (1.9.0, ADR 0006): a headless session shows nothing on this screen; a\n"
+    "        // tunnel's opening is logged instead.\n"
+    "        #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+    "        if self.lr.boring_headless {\n"
+    "            crate::headless::record::opened(&self.lr, &self.port_forward_address, authorized);\n"
+    "            return;\n"
+    "        }\n")
+_START_CM_IPC = "    fn try_start_cm_ipc(&mut self) {\n"
+HEADLESS_QUIET_CM_IPC = (
+    "        // boring-remote (1.9.0, ADR 0006): no connection manager for a headless session.\n"
+    "        #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+    "        if self.lr.boring_headless {\n"
+    "            return;\n"
+    "        }\n")
+_LOGIN_ERROR_SET = ("        let mut res = LoginResponse::new();\n"
+                    "        res.set_error(err.to_string());\n")
+HEADLESS_LOG_REFUSED = (
+    "        // boring-remote (1.9.0, ADR 0006): a refused headless login goes into the Command log.\n"
+    "        #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+    "        crate::headless::record::refused(&self.lr, &err.to_string());\n")
+_OPTIONS_SET = ("            Some(value) => {\n"
+                "                let _chk = CheckIfRestart::new();\n")
+HEADLESS_LOG_SWITCH = (
+    "                // boring-remote (1.9.0, ADR 0006): Headless access on/off goes into the Command log.\n"
+    "                #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+    "                let _headless = crate::headless::record::SwitchWatch::new();\n")
+_SYNC_SET = ("            let (config, config2) = *configs;\n"
+             "            let _chk = CheckIfRestart::new();\n")
+HEADLESS_LOG_SWITCH_SYNC = (
+    "            // boring-remote (1.9.0, ADR 0006): Headless access on/off goes into the Command log.\n"
+    "            #[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\n"
+    "            let _headless = crate::headless::record::SwitchWatch::new();\n")
+PATCHES += [
+    ("src/server/connection.rs", _START_CM, _START_CM + HEADLESS_QUIET_CM,
+     "a headless session asks for no connection-manager window (1.9.0)"),
+    ("src/server/connection.rs", _START_CM_IPC, _START_CM_IPC + HEADLESS_QUIET_CM_IPC,
+     "a headless session starts no connection manager (1.9.0)"),
+    ("src/server/connection.rs", _LOGIN_ERROR_SET, _LOGIN_ERROR_SET + HEADLESS_LOG_REFUSED,
+     "a refused headless login is in the Command log (1.9.0)"),
+    ("src/ipc.rs", _OPTIONS_SET, _OPTIONS_SET + HEADLESS_LOG_SWITCH,
+     "Headless access on/off from Settings is in the Command log (1.9.0)"),
+    ("src/ipc.rs", _SYNC_SET, _SYNC_SET + HEADLESS_LOG_SWITCH_SYNC,
+     "Headless access on/off from a config sync is in the Command log (1.9.0)"),
 ]
 
 COPIES = [
@@ -4768,8 +5276,26 @@ def _patch(text, old, new):
 # Anchors that must be in their file exactly once (review L5): a second copy would put a trust
 # hook in twice, or somewhere the checks don't look. A count over one is a moved target.
 ONCE = {
-    "macOS tray Quit never uninstalls the service (1.8.2)",
+    "a headless tunnel reaches the Target's own localhost only (1.9.0)",
+    "--headless <verb> runs before anything else starts (1.9.0)",
+    "a headless login says so (1.9.0)",
+    "a headless login is refused where every login is let in (1.9.0)",
+    "a headless session's PeerInfo says the Target serves it (1.9.0)",
+    "the window and the agent write the boring-remote command (1.9.0)",
+    "the Windows build puts boring-remote.cmd beside the exe (1.9.0)",
+    "a headless session holds its commands and file moves (1.9.0)",
+    "a headless session starts with nothing running (1.9.0)",
+    "a headless session's commands and file moves skip the connection manager (1.9.0)",
+    "Headless access switched off ends its open sessions (1.9.0)",
+    "a headless session asks for no connection-manager window (1.9.0)",
+    "a headless session starts no connection manager (1.9.0)",
+    "a refused headless login is in the Command log (1.9.0)",
+    "Headless access on/off from Settings is in the Command log (1.9.0)",
+    "Headless access on/off from a config sync is in the Command log (1.9.0)",
+    "Security > Advanced > Headless access switch (1.9.0)",
+    "macOS and Windows tray Quit never uninstalls the service (1.8.2, 1.8.3)",
     "macOS Remote access off never uninstalls the service (1.8.2)",
+    "Windows Remote access off never uninstalls the service (1.8.3)",
     "password logins stop after 5 wrong in 15 minutes (1.8.1)",
     "a wrong password counts toward the lockout (1.8.1)",
     "the daemon refuses a weak typed password (1.8.1)",

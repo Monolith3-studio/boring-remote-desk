@@ -6,6 +6,7 @@
 # With a 7th argument (the Windows MSI, ticket 12 / ADR 0007) it adds the Windows entry
 # "windows":{"version","url","sha256","sig"}; the MSI's name must carry the same version.
 # Mac keys stay top level so 1.6.x clients read the file as before.
+# Mac url: updates.boringlabs.online/remote/ (R2; a DMG is over the 25 MiB Pages limit). Windows url: boringlabs.online/downloads/ (the updater pins it).
 # Writes <out dir>/the-boring-remote-version.json. Uploads nothing.
 set -euo pipefail
 USAGE="usage: write-version-file.sh <Cargo.toml> <tag> <dmg> <package> <min-version file> <out dir> [<msi>]"
@@ -48,7 +49,7 @@ NAME=$(basename "$DMG")
 SHA=$(shasum -a 256 "$DMG" | awk '{print $1}')
 PSHA=$(shasum -a 256 "$PKG" | awk '{print $1}')
 mkdir -p "$OUT"
-printf '{"version":"%s","sha256":"%s","url":"https://boringlabs.online/downloads/%s","package_sha256":"%s","package_sig":"","min_version":"%s"%s}\n' \
+printf '{"version":"%s","sha256":"%s","url":"https://updates.boringlabs.online/remote/%s","package_sha256":"%s","package_sig":"","min_version":"%s"%s}\n' \
   "$VER" "$SHA" "$NAME" "$PSHA" "$MIN" "$WIN" \
   > "$OUT/the-boring-remote-version.json"
 cat "$OUT/the-boring-remote-version.json"

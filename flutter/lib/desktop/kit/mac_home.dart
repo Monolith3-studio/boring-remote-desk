@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import 'kit.dart';
 import 'lan_macs.dart';
+
+export 'this_computer.dart' show machineIdGroups;
 
 /// One Mac on Home: the name a buyer sees, and the opaque target the caller connects to.
 class MacEntry {
@@ -55,6 +57,9 @@ class MacHome extends StatefulWidget {
   /// boring-remote (v1.7 t29): the button that opens a transfer-only connection, with no remote screen.
   static const transferFiles = 'Transfer files';
 
+  /// 1.9.2: the row connects; this says so.
+  static const connect = 'Connect';
+
   /// What Home says while no other Boring Remote has answered on this network (ticket 21).
   static List<String> emptyLines() => [
         'No other computers found on this network yet.',
@@ -62,7 +67,7 @@ class MacHome extends StatefulWidget {
         '2. Check both are on the same Wi-Fi or network.',
         "It shows up here by itself within a few seconds.",
       ];
-  static const emptyTypeIt = 'Or type its address above, like 192.168.1.20.';
+  static const emptyTypeIt = "Not on this network? Type its Machine ID above. It's on that computer's Home screen.";
 
   /// One LAN Discovery cycle listens ~3 s; asking again every 6 s keeps the list live.
   static const discoverEvery = Duration(seconds: 6);
@@ -75,9 +80,6 @@ class MacHome extends StatefulWidget {
   /// Starts a LAN Discovery cycle; called on open and every [discoverEvery].
   final VoidCallback? discover;
 
-  /// This computer's Tailscale address for the outside-the-building sheet (ADR 0004), null when
-  /// Tailscale isn't up here. The page passes tailscale.dart's [thisTailscaleAddress].
-  final Future<String?> Function() tailscaleAddress;
   final void Function(String target) onConnect;
 
   /// boring-remote (v1.7 t29): opens File Transfer alone for a machine. Null hides the buttons.
@@ -86,24 +88,18 @@ class MacHome extends StatefulWidget {
   /// Page-level notices (the update banner), shown above the Address box.
   final List<Widget> notices;
 
-  /// 1.8 (ADR 0005, ticket 07): this computer's Machine ID, what another computer types to reach it
-  /// through the Hosted servers from anywhere; null or empty hides it. [reachable] (1.8.1): its
-  /// background service runs and the Hosted servers have it right now. Until then the ID isn't
-  /// shown, so nobody reads one out that can't work.
-  final Future<String> Function()? machineId;
-  final Future<bool> Function()? reachable;
+  /// 1.9.2: this computer's own Machine ID and password (this_computer.dart), first on Home.
+  final Widget? thisComputer;
 
   const MacHome({
     super.key,
     required this.macs,
-    required this.tailscaleAddress,
     required this.onConnect,
     this.onTransferFiles,
     this.notices = const [],
     this.lan = const [],
     this.discover,
-    this.machineId,
-    this.reachable,
+    this.thisComputer,
   });
 
   @override
@@ -149,34 +145,58 @@ class _MacHomeState extends State<MacHome> {
   }
 
   /// boring-remote (v1.7 t29): the row or the box means control; this button means transfer only.
-  /// Coral marks keyboard focus, as it does on the Address box.
+  /// A dark outline marks keyboard focus, as it does on the Address box.
   Widget? _transferButton(String Function() target, {Key? key}) {
     final open = widget.onTransferFiles;
     if (open == null) return null;
-    return OutlinedButton(
+    return TextButton(
       key: key,
       style: ButtonStyle(
-        side: WidgetStateProperty.resolveWith((states) => BorderSide(
-            color: states.contains(WidgetState.focused) ? Kit.coral : Kit.muted,
-            width: states.contains(WidgetState.focused) ? 1.5 : 1)),
+        foregroundColor: WidgetStatePropertyAll(Kit.muted),
+        side: WidgetStateProperty.resolveWith((states) =>
+            states.contains(WidgetState.focused) ? BorderSide(color: Kit.paper, width: 2) : BorderSide.none),
       ),
       onPressed: () => open(target()),
       child: const Text(MacHome.transferFiles),
     );
   }
 
+  /// A computer's two actions: Connect, and transfer quieter beside it, as an icon on a narrow window.
+  Widget _actions(String Function() target, {Key? transferKey, bool main = false}) {
+    final open = widget.onTransferFiles;
+    final narrow = MediaQuery.sizeOf(context).width < 600;
+    final transfer = narrow && open != null
+        ? IconButton(
+            key: transferKey,
+            tooltip: MacHome.transferFiles,
+            icon: Icon(Icons.drive_file_move_outline, color: Kit.muted),
+            onPressed: () => open(target()))
+        : _transferButton(target, key: transferKey);
+    void go() => widget.onConnect(target());
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      if (transfer != null) ...[transfer, SizedBox(width: narrow ? Kit.s1 : Kit.s2)],
+      main
+          ? FilledButton(onPressed: go, child: const Text(MacHome.connect))
+          : OutlinedButton(onPressed: go, child: const Text(MacHome.connect)),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final group = Theme.of(context).textTheme.titleMedium;
     final q = _address.text.trim().toLowerCase();
     final shown = widget.macs.where((m) => m.name.toLowerCase().contains(q)).toList();
     final here = filterLanMacs(widget.lan, q);
     final typedIp = isBareIp(q) && !widget.lan.any((m) => m.ip == q) ? q : null;
-    return Padding(
-      padding: const EdgeInsets.all(Kit.s6),
+    // 1.9.2: the whole page scrolls, so a short window never cuts this computer's card off.
+    // It fills the window even when the list is short.
+    return LayoutBuilder(builder: (context, box) => SizedBox.expand(child: SingleChildScrollView(
+      padding: Kit.page(box.maxWidth),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ...widget.notices,
+          if (widget.thisComputer != null) ...[widget.thisComputer!, const SizedBox(height: Kit.s5)],
           Text('Connect to a computer', style: Theme.of(context).textTheme.headlineSmall),
           const SizedBox(height: Kit.s4),
           TextField(
@@ -184,87 +204,70 @@ class _MacHomeState extends State<MacHome> {
             controller: _address,
             autofocus: true,
             decoration: InputDecoration(
-              hintText: "Type a computer's name or Machine ID",
-              prefixIcon: const Icon(Icons.search, color: Kit.muted),
+              hintText: 'Name or Machine ID, like 123 456 789',
+              prefixIcon: Icon(Icons.search, color: Kit.muted),
               // boring-remote (v1.7 t29): Return is control, this is transfer, for the same target.
-              suffixIcon: q.isEmpty || widget.onTransferFiles == null
+              suffixIcon: q.isEmpty
                   ? null
                   : Padding(
                       padding: const EdgeInsets.only(right: Kit.s2),
-                      child: _transferButton(() => _typedTarget(_address.text), key: MacHome.addressTransferKey),
+                      child: _actions(() => _typedTarget(_address.text), transferKey: MacHome.addressTransferKey, main: true),
                     ),
             ),
             onChanged: (_) => setState(() {}),
             onSubmitted: _submit,
           ),
-          const SizedBox(height: Kit.s5),
-          Text('Computers', style: Theme.of(context).textTheme.bodySmall),
-          const SizedBox(height: Kit.s2),
-          Expanded(
-            child: ListView(
-              children: [
-                if (typedIp != null)
-                  ListTile(
-                    leading: const Icon(Icons.arrow_forward),
-                    title: Text('Connect to $typedIp'),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Kit.radius)),
-                    hoverColor: Kit.glass,
-                    onTap: () => widget.onConnect(typedIp),
-                  ),
-                if (here.isNotEmpty) ...[
-                  Text('On this network', style: Theme.of(context).textTheme.bodySmall),
-                  for (final m in here)
-                    ListTile(
-                      leading: const Icon(Icons.lan_outlined),
-                      title: Text(m.name),
-                      subtitle: Text(m.ip, style: const TextStyle(color: Kit.muted)),
-                      trailing: _transferButton(() => m.ip),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Kit.radius)),
-                      hoverColor: Kit.glass,
-                      onTap: () => widget.onConnect(m.ip),
-                    ),
-                ],
-                if (widget.lan.isEmpty && q.isEmpty) ...[
-                  Text('On this network', style: Theme.of(context).textTheme.bodySmall),
-                  const SizedBox(height: Kit.s2),
-                  for (final line in MacHome.emptyLines()) ...[Text(line), const SizedBox(height: Kit.s2)],
-                  Text(MacHome.emptyTypeIt, style: Theme.of(context).textTheme.bodySmall),
-                  const SizedBox(height: Kit.s4),
-                ],
-                if (shown.isNotEmpty) Text('Used before', style: Theme.of(context).textTheme.bodySmall),
-                for (final m in shown)
-                  ListTile(
-                    leading: const Icon(Icons.desktop_mac_outlined),
-                    title: Text(m.name),
-                    trailing: _transferButton(() => m.target),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Kit.radius)),
-                    hoverColor: Kit.glass,
-                    onTap: () => widget.onConnect(m.target),
-                  ),
-              ],
+          const SizedBox(height: Kit.s6),
+          if (typedIp != null)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.arrow_forward),
+              title: Text('Connect to $typedIp'),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Kit.radius)),
+              hoverColor: Kit.glass,
+              onTap: () => widget.onConnect(typedIp),
             ),
-          ),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              icon: const Icon(Icons.public, size: 18),
-              label: const Text('Connect from outside the building'),
-              onPressed: () => showModalBottomSheet<void>(
-                context: context,
-                isScrollControlled: true,
-                builder: (_) => OutsideBuildingSheet(
-                    tailscaleAddress: widget.tailscaleAddress, machineId: widget.machineId, reachable: widget.reachable),
+          if (here.isNotEmpty) ...[
+            Text('On this network', style: group),
+            for (final m in here)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.lan_outlined),
+                title: Text(m.name),
+                subtitle: Text(m.ip, style: TextStyle(color: Kit.muted)),
+                trailing: _actions(() => m.ip),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Kit.radius)),
+                hoverColor: Kit.glass,
+                onTap: () => widget.onConnect(m.ip),
               ),
+          ],
+          if (widget.lan.isEmpty && q.isEmpty) ...[
+            Text('On this network', style: group),
+            const SizedBox(height: Kit.s2),
+            for (final line in MacHome.emptyLines()) ...[Text(line), const SizedBox(height: Kit.s2)],
+            Text(MacHome.emptyTypeIt, style: Theme.of(context).textTheme.bodySmall),
+            const SizedBox(height: Kit.s4),
+          ],
+          if (shown.isNotEmpty) ...[
+            if (here.isNotEmpty) const SizedBox(height: Kit.s5),
+            Text('Recent', style: group),
+          ],
+          for (final m in shown)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.desktop_mac_outlined),
+              title: Text(m.name),
+              trailing: _actions(() => m.target),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Kit.radius)),
+              hoverColor: Kit.glass,
+              onTap: () => widget.onConnect(m.target),
             ),
-          ),
         ],
       ),
-    );
+    )));
   }
 }
 
-/// For a computer that isn't on this network: the way in is Tailscale (ADR 0004), so the thing to
-/// type over there is this computer's Tailscale address. No Tailscale here: how to get it.
 /// Server option: "Y" while the Boring Remote servers say another device holds this computer's
 /// Machine ID (src/connect_plan.rs ID_CONFLICT_OPTION, review-v18 S4). The ID never changes.
 const kBoringIdConflict = 'boring-machine-id-conflict';
@@ -280,25 +283,28 @@ class MachineIdConflictNotice extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(bottom: Kit.s4),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Icon(Icons.warning_amber_rounded, color: Kit.muted),
+          Icon(Icons.warning_amber_rounded, color: Kit.muted),
           const SizedBox(width: Kit.s2),
           Expanded(child: Text(machineIdConflictWords)),
         ]),
       );
 }
 
-/// 1.8.1: the Machine ID sheet while the Hosted servers don't have this computer right now.
-String machineIdOfflineWords(String one) =>
-    "Other computers can't reach this $one by its Machine ID right now. Check that it's online and that "
-    "Boring Remote's background service is running.";
-
 /// 1.8.1: what Home says while the background service that serves sessions isn't running.
-const serviceCopy = <String, String>{
-  'down': "Other computers can't reach this one right now. Boring Remote's background service is off or not running.",
-  'start': 'Start it',
-  'starting': 'Starting… macOS asks for your password.',
+/// 1.8.3: Windows shows it too, with its own last two lines.
+Map<String, String> get serviceCopy => Platform.isWindows ? _serviceCopyWindows : _serviceCopyMac;
+const _serviceCopyMac = <String, String>{
+  'down': "Other computers can't connect to this one right now. Boring Remote is turned off.",
+  'start': 'Turn it on',
+  'starting': 'Turning it on… Your Mac asks for its login password.',
   'failed': "That didn't work. Quit Boring Remote, drag it from the download into Applications again, "
-      'open it, then click Start it.',
+      'open it, then click Turn it on.',
+};
+const _serviceCopyWindows = <String, String>{
+  'down': "Other computers can't connect to this one right now. Boring Remote is turned off.",
+  'start': 'Turn it on',
+  'starting': 'Turning it on… Click Yes if Windows asks.',
+  'failed': "That didn't work. Run the Boring Remote installer again, then click Turn it on.",
 };
 
 /// 1.8.1: Home's notice while the background service is down. [isDown] is checked when it shows;
@@ -364,7 +370,7 @@ class _ServiceDownNoticeState extends State<ServiceDownNotice> {
     return Padding(
       padding: const EdgeInsets.only(bottom: Kit.s4),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Icon(Icons.warning_amber_rounded, color: Kit.muted),
+        Icon(Icons.warning_amber_rounded, color: Kit.muted),
         const SizedBox(width: Kit.s2),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -378,149 +384,6 @@ class _ServiceDownNoticeState extends State<ServiceDownNotice> {
           ]),
         ),
       ]),
-    );
-  }
-}
-
-/// 1.8: a Machine ID shown in groups of three, as people read it out.
-String machineIdGroups(String id) {
-  final b = StringBuffer();
-  for (var i = 0; i < id.length; i++) {
-    if (i > 0 && (id.length - i) % 3 == 0) b.write(' ');
-    b.write(id[i]);
-  }
-  return b.toString();
-}
-
-class OutsideBuildingSheet extends StatefulWidget {
-  final Future<String?> Function() tailscaleAddress;
-
-  /// 1.8: this computer's Machine ID (the Hosted servers' way in); null or empty hides it. 1.8.1:
-  /// shown only once [reachable] says the Hosted servers have it now.
-  final Future<String> Function()? machineId;
-  final Future<bool> Function()? reachable;
-  const OutsideBuildingSheet({super.key, required this.tailscaleAddress, this.machineId, this.reachable});
-
-  @override
-  State<OutsideBuildingSheet> createState() => _OutsideBuildingSheetState();
-}
-
-class _OutsideBuildingSheetState extends State<OutsideBuildingSheet> {
-  late Future<String?> _address = widget.tailscaleAddress();
-  bool _copied = false, _idCopied = false;
-  String _id = '';
-  bool? _reachable;
-
-  @override
-  void initState() {
-    super.initState();
-    widget.machineId?.call().then((id) {
-      if (mounted) setState(() => _id = id);
-    });
-    (widget.reachable?.call() ?? Future.value(false)).then((up) {
-      if (mounted) setState(() => _reachable = up);
-    }).catchError((_) {
-      if (mounted) setState(() => _reachable = false);
-    });
-  }
-
-  /// 1.8: the Machine ID first; Tailscale is the backup path below it. 1.8.1: only while the
-  /// Hosted servers have this computer; otherwise it says why the ID won't work yet.
-  List<Widget> _machineId(TextTheme t, String one) {
-    final id = _id;
-    if (id.isEmpty || widget.machineId == null) return const [];
-    if (_reachable == null) return [Text('Checking…', style: t.bodySmall), const SizedBox(height: Kit.s5)];
-    if (_reachable == false) {
-      return [
-        Text(machineIdOfflineWords(one)),
-        const SizedBox(height: Kit.s5),
-        Text('Or use Tailscale', style: t.titleMedium),
-        const SizedBox(height: Kit.s3),
-      ];
-    }
-    return [
-      Text('From anywhere, type this $one\'s Machine ID on the other computer:'),
-      const SizedBox(height: Kit.s3),
-      Row(children: [
-        Flexible(child: SelectableText(machineIdGroups(id), style: t.headlineSmall)),
-        const SizedBox(width: Kit.s4),
-        OutlinedButton(
-          onPressed: () async {
-            await Clipboard.setData(ClipboardData(text: id));
-            if (mounted) setState(() => _idCopied = true);
-          },
-          child: Text(_idCopied ? 'Copied' : 'Copy'),
-        ),
-      ]),
-      const SizedBox(height: Kit.s3),
-      Text('The other computer also needs this $one\'s password. With no password set, someone here clicks Allow.',
-          style: t.bodySmall),
-      const SizedBox(height: Kit.s5),
-      Text('Or use Tailscale', style: t.titleMedium),
-      const SizedBox(height: Kit.s3),
-    ];
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
-    final one = KitWords.one; // this machine; the other end is a computer (t26)
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(Kit.s6),
-      child: FutureBuilder<String?>(
-        future: _address,
-        builder: (context, snap) {
-          final address = snap.data;
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Connect from outside the building', style: t.titleLarge),
-              const SizedBox(height: Kit.s4),
-              ..._machineId(t, one),
-              if (snap.connectionState != ConnectionState.done)
-                Text('Checking…', style: t.bodySmall)
-              else if (address != null) ...[
-                Text('From another network, type this on the other computer:'),
-                const SizedBox(height: Kit.s3),
-                Row(children: [
-                  Flexible(child: SelectableText(address, style: t.headlineSmall)),
-                  const SizedBox(width: Kit.s4),
-                  OutlinedButton(
-                    onPressed: () async {
-                      await Clipboard.setData(ClipboardData(text: address));
-                      if (mounted) setState(() => _copied = true);
-                    },
-                    child: Text(_copied ? 'Copied' : 'Copy'),
-                  ),
-                ]),
-                const SizedBox(height: Kit.s3),
-                Text('It works while Tailscale is open on both computers. '
-                    'Tailscale is a free app that links your computers over the internet.',
-                    style: t.bodySmall),
-              ] else ...[
-                Text('To reach this $one from another network, both computers need Tailscale. '
-                    'Tailscale is a free app that links your computers over the internet.'),
-                const SizedBox(height: Kit.s3),
-                Text('1. Get Tailscale from tailscale.com. Install it on this $one and on the other one.'),
-                const SizedBox(height: Kit.s2),
-                Text('2. Open Tailscale on both and sign in with the same account.'),
-                const SizedBox(height: Kit.s2),
-                Text("3. Click Check again. You'll see what to type on the other computer."),
-                const SizedBox(height: Kit.s3),
-                OutlinedButton(
-                  onPressed: () => setState(() {
-                    _address = widget.tailscaleAddress();
-                  }),
-                  child: const Text('Check again'),
-                ),
-              ],
-              const SizedBox(height: Kit.s5),
-              Text('On the same network? Just pick this $one by name.', style: t.bodySmall),
-            ],
-          );
-        },
-      ),
     );
   }
 }

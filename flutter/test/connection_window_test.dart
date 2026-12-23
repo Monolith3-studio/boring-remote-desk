@@ -32,7 +32,7 @@ void main() {
     await tester.pumpWidget(host(const ConnectedHeader(
         name: '', kind: ConnectedKind.files, allowed: false, ended: false)));
     expect(find.text('A computer on this network'), findsOneWidget);
-    expect(find.text('Asking to come in'), findsOneWidget);
+    expect(find.text('Wants to connect'), findsOneWidget);
     expect(find.byType(IconButton), findsNothing);
   });
 

@@ -251,13 +251,13 @@ class _TransferDrivesState extends State<TransferDrives> {
           for (final d in _drives)
             TextButton.icon(
               onPressed: () => widget.onOpen(d.path),
-              icon: const Icon(Icons.storage_outlined, size: 16, color: Kit.muted),
-              label: Text(d.label, style: const TextStyle(color: Kit.paper, fontSize: 13)),
+              icon: Icon(Icons.storage_outlined, size: 16, color: Kit.muted),
+              label: Text(d.label, style: TextStyle(color: Kit.paper, fontSize: 13)),
             ),
           IconButton(
             tooltip: 'Look for drives again',
             onPressed: _reload,
-            icon: const Icon(Icons.refresh, size: 16, color: Kit.muted),
+            icon: Icon(Icons.refresh, size: 16, color: Kit.muted),
           ),
         ],
       ),
@@ -349,7 +349,7 @@ class TransferDraggable extends StatelessWidget {
             borderRadius: BorderRadius.circular(Kit.radius),
             border: Border.all(color: Kit.coral),
           ),
-          child: Text(label, style: const TextStyle(color: Kit.paper, fontSize: 14)),
+          child: Text(label, style: TextStyle(color: Kit.paper, fontSize: 14)),
         ),
       ),
       childWhenDragging: Opacity(opacity: 0.4, child: child),
@@ -381,7 +381,7 @@ class TransferList extends StatelessWidget {
               padding: const EdgeInsets.all(Kit.s5),
               child: Text('Drag files from one computer to the other.',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: Kit.muted, fontSize: 15)),
+                  style: TextStyle(color: Kit.muted, fontSize: 15)),
             ),
           )
         : ListView.separated(
@@ -400,7 +400,7 @@ class TransferList extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Padding(
+          Padding(
             padding: EdgeInsets.fromLTRB(Kit.s5, Kit.s4, Kit.s5, 0),
             child: Text('Transfers',
                 style: TextStyle(color: Kit.paper, fontSize: 16, fontWeight: FontWeight.w700)),
@@ -442,11 +442,11 @@ class TransferList extends StatelessWidget {
                 Text(j.name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Kit.paper, fontSize: 15)),
+                    style: TextStyle(color: Kit.paper, fontSize: 15)),
                 const SizedBox(height: Kit.s1),
                 // Selectable and unclipped: a report names files, and someone may need them all.
                 SelectableText(j.status,
-                    style: const TextStyle(color: Kit.muted, fontSize: 13)),
+                    style: TextStyle(color: Kit.muted, fontSize: 13)),
                 if (j.phase == TransferPhase.sending)
                   Padding(
                     padding: const EdgeInsets.only(top: Kit.s2),

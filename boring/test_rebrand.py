@@ -64,7 +64,7 @@ WHITELIST_FIRST = "a whitelist the buyer sets is still checked first on incoming
 REMOTE_CONFIG = "allow-remote-config-modification locked off (a UI hint; the session guard holds the settings)"
 HBB = rebrand.HBB
 INSTALL_SH = "src/platform/privileges_scripts/install-update.sh"
-PROTOCOL = "protocol files are upstream's plus our two LoginRequest fields (boring/protocol.sha256)"
+PROTOCOL = "protocol files are upstream's plus our LoginRequest fields and headless messages (boring/protocol.sha256)"
 
 
 def export_clean_tree(dest):
@@ -326,7 +326,7 @@ class RebrandSeam(unittest.TestCase):
 
     def test_this_machine_losing_its_word_fails_check(self):
         self.rebrand()
-        self.edit("flutter/lib/desktop/kit/mac_home.dart", "To reach this $one", "To reach this computer")
+        self.edit("flutter/lib/desktop/kit/tailscale.dart", "To reach this $one", "To reach this computer")
         self.assert_check_fails(self.TARGET_WORDS)
 
     # --- v1.7 t29: Transfer files from Home, with no screen capture on the Target -
@@ -338,17 +338,17 @@ class RebrandSeam(unittest.TestCase):
 
     def test_home_transfer_opening_a_session_fails_check(self):
         self.rebrand()
-        self.edit(rebrand.HOME, "connect(context, t, isFileTransfer: true)", "connect(context, t)")
+        self.edit(rebrand.HOME, "connect(context, t, isFileTransfer: files)", "connect(context, t)")
         self.assert_check_fails(check.TRANSFER_HOME)
 
     def test_a_list_without_the_button_fails_check(self):
         self.rebrand()
-        self.edit("flutter/lib/desktop/kit/mac_home.dart", "trailing: _transferButton(() => m.ip),\n", "")
+        self.edit("flutter/lib/desktop/kit/mac_home.dart", "trailing: _actions(() => m.ip),\n", "")
         self.assert_check_fails(check.TRANSFER_HOME)
 
     def test_address_box_without_the_button_fails_check(self):
         self.rebrand()
-        self.edit("flutter/lib/desktop/kit/mac_home.dart", "_transferButton(() => _typedTarget(_address.text)", "_transferButton(() => ''")
+        self.edit("flutter/lib/desktop/kit/mac_home.dart", "_actions(() => _typedTarget(_address.text)", "_actions(() => ''")
         self.assert_check_fails(check.TRANSFER_HOME)
 
     def test_a_transfer_skipping_the_trust_gate_fails_check(self):
@@ -649,6 +649,16 @@ class RebrandSeam(unittest.TestCase):
         self.edit(rebrand.SETTINGS, "SimpleSettings(", "Placeholder(")
         r = run(CHECK, self.root)
         self.assertIn("FAIL Mac Settings is one simple page with Advanced behind it", r.stdout)
+
+    BACK_ROW = "All settings: Back to Settings has its own row, not squeezed into the header"
+
+    def test_back_to_settings_has_its_own_row(self):
+        # The 200px header row cut the button off ("Back to Sett"): the owner's broken way back.
+        self.rebrand()
+        self.assertIn("PASS " + self.BACK_ROW, run(CHECK, self.root).stdout)
+        self.edit(rebrand.SETTINGS, "        const Spacer(),\n      ],\n",
+                  "        const Spacer(),\n        TextButton(onPressed: null, child: Text('Back to Settings')),\n      ],\n")
+        self.assertIn("FAIL " + self.BACK_ROW, run(CHECK, self.root).stdout)
 
     # --- v1.7 t06: three-screen Setup ----------------------------------------------
     def test_setup_unwired_fails_check(self):
@@ -1063,7 +1073,7 @@ class RebrandSeam(unittest.TestCase):
     THROTTLED = ("wrong passwords are still throttled before and after every password check, and 5 wrong in 15 "
                  "minutes stop password logins to this Target for 30 (1.8.1 decision 3)")
     IPC_GUARDED = "a remote session can't change the password, PIN or security options"
-    GENERATOR = "generated password: OS RNG, 16+ characters, no look-alike characters, wired to Set Password"
+    GENERATOR = "generated password: OS RNG, words and a number worth 60+ bits, wired to Set Password"
     SYNC_GUARDED = "a remote session can't replace the whole config (Data::SyncConfig refused)"
     TYPED = ("a typed password counts like a generated one once it has 8+ characters, a letter and a digit, isn't "
              "trivially weak and doesn't hold the Machine ID; the service checks it on every path; Generate stays "
@@ -1164,12 +1174,13 @@ class RebrandSeam(unittest.TestCase):
 
     def test_short_generated_password_fails_check(self):
         self.rebrand()
-        self.edit("src/password_lock.rs", "pub const LEN: usize = 20;", "pub const LEN: usize = 12;")
+        self.edit("src/password_lock.rs", "pub const WORDS: usize = 5;", "pub const WORDS: usize = 4;")
         self.assert_check_fails(self.GENERATOR)
 
-    def test_ambiguous_alphabet_fails_check(self):
+    def test_short_word_list_fails_check(self):
         self.rebrand()
-        self.edit("src/password_lock.rs", 'b"ABCDEFGHJK', 'b"0OABCDEFGHJK')
+        p = self.root / "src/password_words.txt"
+        p.write_text("\n".join(p.read_text().splitlines()[:900]) + "\n")
         self.assert_check_fails(self.GENERATOR)
 
     def test_non_os_rng_fails_check(self):
@@ -1178,9 +1189,9 @@ class RebrandSeam(unittest.TestCase):
                   "generate_with(&mut hbb_common::rand::thread_rng())")
         self.assert_check_fails(self.GENERATOR)
 
-    def test_generator_drawing_from_part_of_the_alphabet_fails_check(self):
+    def test_generator_drawing_from_part_of_the_list_fails_check(self):
         self.rebrand()
-        self.edit("src/password_lock.rs", "rng.gen_range(0..ALPHABET.len())", "rng.gen_range(0..10)")
+        self.edit("src/password_lock.rs", "rng.gen_range(0..list.len())", "rng.gen_range(0..10)")
         self.assert_check_fails(self.GENERATOR)
 
     def test_refuse_login_on_a_constant_fails_check(self):
@@ -1520,6 +1531,60 @@ class RebrandSeam(unittest.TestCase):
         self.rebrand()
         self.edit("libs/base/protos/message.proto", rebrand.PROTO_FIELDS,
                   rebrand.PROTO_FIELDS + "  bytes sneaky = 1002;\n")
+        self.assert_check_fails(PROTOCOL)
+
+    # --- 1.9.0: Headless access (ADR 0006) ------------------------------------------------
+    HEADLESS_OFF = "enable-headless defaults to off (1.9.0)"
+
+    def test_headless_switch_read_the_enable_star_way_fails_check(self):
+        # upstream's option2bool reads an unset enable-* option as on
+        self.rebrand()
+        self.edit(check.HEADLESS_RS, 'Config::get_option(OPTION_ENABLE_HEADLESS) == "Y"',
+                  "hbb_common::config::option2bool(OPTION_ENABLE_HEADLESS, &Config::get_option(OPTION_ENABLE_HEADLESS))")
+        self.assert_check_fails(self.HEADLESS_OFF)
+
+    def test_headless_switch_locked_on_fails_check(self):
+        self.rebrand()
+        self.edit(HBB, '("direct-server", "Y")', '("direct-server", "Y"), ("enable-headless", "Y")')
+        self.assert_check_fails(self.HEADLESS_OFF)
+
+    HEADLESS_MAC_STEPS = "on a Mac, Headless access shows the Full Disk Access steps for the app and for ssh (1.9.1)"
+
+    def test_ssh_full_disk_access_step_unwired_fails_check(self):
+        self.rebrand()
+        self.assertIn(f"PASS {self.HEADLESS_MAC_STEPS}", run(CHECK, self.root).stdout)
+        self.edit(rebrand.SETTINGS, "sshFullDiskAccess: isMacOS ? sshFullDiskAccessOn : null,", "")
+        self.assert_check_fails(self.HEADLESS_MAC_STEPS)
+
+    HEADLESS_ADVANCED = "Advanced mode shows the Headless checklist, a local choice a remote session can't set (1.9.1)"
+
+    def test_advanced_mode_unwired_fails_check(self):
+        self.rebrand()
+        self.assertIn(f"PASS {self.HEADLESS_ADVANCED}", run(CHECK, self.root).stdout)
+        self.edit(rebrand.SETTINGS, "advanced: advancedModeOn(bind.mainGetLocalOption(key: kOptionAdvancedMode),", "")
+        self.assert_check_fails(self.HEADLESS_ADVANCED)
+
+    def test_advanced_mode_as_a_service_option_fails_check(self):
+        # a service option is one a remote screen session can set
+        self.rebrand()
+        self.edit(rebrand.SETTINGS, "bind.mainSetLocalOption(key: kOptionAdvancedMode,", "bind.mainSetOption(key: kOptionAdvancedMode,")
+        self.assert_check_fails(self.HEADLESS_ADVANCED)
+
+    HEADLESS_UNDER_LOCK = "Advanced mode works under the settings lock; the Headless switch inside stays locked (1.9.1)"
+
+    def test_headless_section_inside_the_lock_block_fails_check(self):
+        # inside preventMouseKeyBuilder the lock swallows the Advanced mode switch's clicks too
+        self.rebrand()
+        self.assertIn(f"PASS {self.HEADLESS_UNDER_LOCK}", run(CHECK, self.root).stdout)
+        self.edit(rebrand.SETTINGS, "                more(context),\n              ]),\n            ),\n",
+                  "                more(context),\n")
+        self.edit(rebrand.SETTINGS, "            ]),\n          ],\n        )).marginOnly(bottom: _kListViewBottomMargin);",
+                  "            ]),\n              ]),\n            ),\n          ],\n        )).marginOnly(bottom: _kListViewBottomMargin);")
+        self.assert_check_fails(self.HEADLESS_UNDER_LOCK)
+
+    def test_renumbered_headless_message_fails_check(self):
+        self.rebrand()
+        self.edit("libs/base/protos/message.proto", "boring_headless_run = 1000;", "boring_headless_run = 34;")
         self.assert_check_fails(PROTOCOL)
 
     # --- ticket 07: the Hosted path (ADR 0005) ----------------------------------------
@@ -2203,7 +2268,7 @@ class RebrandSeam(unittest.TestCase):
     REFUSED = ("a refused Machine-ID session says why, stays on screen (no auto-retry), and its close reason names it "
                "(1.8.1)")
     SERVICE = ("Home says when the background service is down, with one Start it button (one admin prompt: bundle "
-               "root's, quarantine off, both jobs reinstalled and checked), and shows the Machine ID only while the "
+               "root's, quarantine off, both jobs reinstalled and checked), and its card says Ready only while the "
                "Hosted servers have this computer (1.8.1)")
 
     def test_v181_facts_pass_after_rebrand(self):
@@ -2230,7 +2295,7 @@ class RebrandSeam(unittest.TestCase):
 
     def test_machine_id_shown_while_unreachable_fails_check(self):
         self.rebrand()
-        self.edit("flutter/lib/desktop/kit/mac_home.dart", "    if (_reachable == false) {\n", "    if (false) {\n")
+        self.edit("flutter/lib/desktop/kit/this_computer.dart", "(_reachable! ? 'ready' : 'offline')", "'ready'")
         self.assert_check_fails(self.SERVICE)
 
     def test_service_notice_behind_the_switches_fails_check(self):
@@ -2316,6 +2381,44 @@ class RebrandSeam(unittest.TestCase):
         self.edit(rebrand.HOME, "  if (!await boringJobRunning('system/$kHostdLabel')) return true;\n", "")
         self.assert_check_fails(self.REPAIR_182)
 
+    # --- 1.8.3: Windows keeps its service; Start it on Windows (ticket 24) ----------------------------
+    WIN_KEEPS = ("on Windows the tray's Quit closes the tray icon only and Remote access off is the option alone: "
+                 "neither can delete the BoringRemote service, and on again reinstalls one that's gone (1.8.3)")
+    WIN_START = ("Windows Home says when Remote access is off or the BoringRemote service isn't running, and "
+                 "Start it turns Remote access on (1.8.3)")
+
+    def test_v183_facts_pass_after_rebrand(self):
+        self.rebrand()
+        r = run(CHECK, self.root)
+        for fact in (self.WIN_KEEPS, self.WIN_START, self.NO_UNINSTALL, self.REPAIR_182):
+            self.assertIn(f"PASS {fact}", r.stdout)
+
+    def test_v183_windows_fact_fails_on_clean_upstream_tree(self):
+        self.assertIn(f"FAIL {self.WIN_KEEPS}", run(CHECK, self.root).stdout)
+
+    def test_tray_quit_uninstalling_on_windows_fails_check(self):
+        self.rebrand()
+        self.edit("src/tray.rs", '#[cfg(not(any(target_os = "macos", target_os = "windows")))]',
+                  '#[cfg(not(target_os = "macos"))]')
+        self.edit("src/tray.rs", '#[cfg(any(target_os = "macos", target_os = "windows"))]', '#[cfg(target_os = "macos")]')
+        self.assert_check_fails(self.WIN_KEEPS)
+
+    def test_remote_access_off_uninstalling_on_windows_fails_check(self):
+        self.rebrand()
+        self.edit("src/ui_interface.rs", rebrand.STOP_WIN, rebrand._STOP_WIN)
+        self.assert_check_fails(self.WIN_KEEPS)
+
+    def test_start_it_hidden_on_windows_fails_check(self):
+        self.rebrand()
+        self.edit(rebrand.HOME, "  if (isWindows) return mainGetBoolOptionSync(kOptionStopService) || "
+                  "!await boringWindowsServiceRunning();\n", "")
+        self.assert_check_fails(self.WIN_START)
+
+    def test_start_it_on_windows_running_the_mac_repair_fails_check(self):
+        self.rebrand()
+        self.edit(rebrand.HOME, "  if (isWindows) return !await boringServiceDown();\n", "")
+        self.assert_check_fails(self.WIN_START)
+
     KEPT = ("the 1.8.0 Update keeps 1.7.x's config: same config dir and License key option, the update script "
             "never touches it, and nothing we add clears saved machines or settings (ticket 09)")
 
@@ -2366,9 +2469,9 @@ class RebrandSeam(unittest.TestCase):
         self.assertIn("rebrand: 0 changed, 0 moved", self.rebrand().stdout)
 
     # --- v1.7 review: Home, Settings, copy -------------------------------------------
-    HOME_OUTSIDE = "Home's outside-the-building sheet gives this computer's Machine ID, then its Tailscale address (ADR 0005)"
+    HOME_OUTSIDE = "Home's card gives this computer's Machine ID; Settings gives its Tailscale address (ADR 0005, 1.9.2)"
 
-    def test_machine_id_from_a_ui_copy_in_the_outside_sheet_fails_check(self):
+    def test_machine_id_from_a_ui_copy_on_homes_card_fails_check(self):
         self.rebrand()
         self.edit(rebrand.HOME, "machineId: () => bind.mainGetMyId(),",
                   "machineId: () async => gFFI.serverModel.serverId.text,")
@@ -2579,9 +2682,30 @@ class RebrandSeam(unittest.TestCase):
     # --- v1.7 review: nothing left in the RustDesk look ------------------------------
     def test_more_menus_back_in_rustdesk_colours_fails_check(self):
         self.rebrand()
-        self.edit(rebrand.T07_TOOLBAR, "static const Color blueColor = Kit.glass;",
+        self.edit(rebrand.T07_TOOLBAR, "static Color get blueColor => Kit.glass;",
                   "static const Color blueColor = MyTheme.button;")
         self.assert_check_fails("session toolbar and its More menus in the kit on Mac and Windows")
+
+    def test_a_session_connect_that_uses_the_remembered_password_fails_check(self):
+        self.rebrand()
+        self.edit("src/client.rs", "            self.config.password = Default::default();\n", "")
+        self.assert_check_fails("daisy chain: Home usable from a session, password card held, the next password typed")
+
+    def test_setup_that_shuts_home_away_from_a_session_fails_check(self):
+        self.rebrand()
+        self.edit(rebrand.HOME, "        onHome: () => setState(() => _boringSetup = false),\n", "        onHome: () {},\n")
+        self.assert_check_fails("daisy chain: Home usable from a session, password card held, the next password typed")
+
+    def test_home_greyed_again_fails_check(self):
+        self.rebrand()
+        self.edit(rebrand.HOME, "if (isMacOS || isWindows) return buildBoringHome(context);",
+                  "if (isMacOS || isWindows) return _buildBlock(child: buildBoringHome(context));")
+        self.assert_check_fails("daisy chain: Home usable from a session, password card held, the next password typed")
+
+    def test_a_look_that_never_reaches_the_kit_fails_check(self):
+        self.rebrand()
+        self.edit(rebrand.DART_COMMON, "    boringSetLook(mode); // boring-remote: 1.9.3, the kit follows\n", "")
+        self.assert_check_fails("look kit wired")
 
     def test_rustdesk_cards_back_in_all_settings_fails_check(self):
         self.rebrand()
@@ -2690,8 +2814,13 @@ class RebrandSeam(unittest.TestCase):
 
     def test_three_line_settings_icon_back_fails_check(self):
         self.rebrand()
-        self.edit(rebrand.LOOK_TAB_PAGE, "icon: Icons.settings_outlined,", "icon: IconFont.menu,")
+        self.edit(rebrand.LOOK_TAB_PAGE, ": SettingsButton(", ": ActionIcon(message: 'Settings', icon: IconFont.menu,")
         self.assert_check_fails(SETTINGS_GEAR)
+
+    def test_password_shown_during_a_session_fails_check(self):
+        self.rebrand()
+        self.edit("src/password_lock.rs", "    if sessions != Some(0) {\n", "    if false {\n")
+        self.assert_check_fails(check.SHOWN_PASSWORD)
 
     def test_firewall_rule_named_after_the_exe_fails_check(self):
         self.rebrand()

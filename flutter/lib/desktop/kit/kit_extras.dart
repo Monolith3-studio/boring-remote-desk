@@ -8,13 +8,15 @@ import 'kit.dart';
 ThemeData kitThemeKeeping(BuildContext context) =>
     Kit.theme().copyWith(extensions: Theme.of(context).extensions.values);
 
-/// Terminal in the kit: ink page, paper text, coral cursor. The 16 ANSI colours stay xterm's,
-/// since the remote program picks them, not us.
+/// The terminal stays dark in the light app (1.9.2): the remote program picks from the 16 ANSI
+/// colours, which stay xterm's, and its yellows and whites can't be read on a white page.
+/// Also the canvas around a camera's picture, as around a remote screen.
+const kitDarkPage = Color(0xFF1E1E1E);
 const kitTerminalTheme = TerminalTheme(
   cursor: Kit.coral,
-  selection: Kit.line,
-  foreground: Kit.paper,
-  background: Kit.ink,
+  selection: Color(0xFF4A4A4A),
+  foreground: Color(0xFFF2F2F2),
+  background: kitDarkPage,
   black: Color(0XFF000000),
   red: Color(0XFFCD3131),
   green: Color(0XFF0DBC79),

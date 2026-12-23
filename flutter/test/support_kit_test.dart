@@ -18,9 +18,9 @@ void main() {
     final checks = [
       AccessCheck(label: 'Screen Recording', why: '', read: () async => true, fix: () async {}),
       AccessCheck(label: 'Accessibility', why: '', read: () async => false, fix: () async {}),
-      AccessCheck(label: 'Open for connections', why: '', read: () => Future.error('down'), fix: () async {}),
+      AccessCheck(label: 'Other computers can find this one', why: '', read: () => Future.error('down'), fix: () async {}),
     ];
-    expect(await accessReport(checks), 'Screen Recording: yes\nAccessibility: no\nOpen for connections: no');
+    expect(await accessReport(checks), 'Screen Recording: yes\nAccessibility: no\nOther computers can find this one: no');
     expect(await accessReport(const []), '');
   });
 

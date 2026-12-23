@@ -1,7 +1,8 @@
 //! Permanent-password-only access (ticket 05).
 //!
 //! - `generate`: a strong permanent password from the OS RNG. The UI shows it once, at
-//!   generate/reset; the daemon stores only its salted hash, so it is never readable again.
+//!   generate/reset; the daemon stores only its salted hash. 1.9.2: the person who set it keeps a copy in their own
+//!   secure storage (base::shown_password), shown on Home with no session open.
 //! - `refuse_login`: the permanent-only lock gone means every login is refused. No permanent
 //!   password set means no unattended access, only a click on the Target
 //!   (`base::trust::Admission::wait_for_allow`, ticket 06).
@@ -34,10 +35,11 @@ use hbb_common::{
 use hbb_common::tokio;
 use std::collections::HashMap;
 
-/// No 0/O, 1/l/I: safe to read aloud or copy by hand.
-pub const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
-/// 20 chars of a 57-symbol alphabet: about 116 bits.
-pub const LEN: usize = 20;
+/// What a generated password is made of, one word a line; # starts a comment.
+const WORD_LIST: &str = include_str!("password_words.txt");
+/// 1.9.2: five words and a two-digit number ("river-lamp-stone-maple-ocean-42"), easy to read out and
+/// type. From ~1,950 words that is about 61 bits; `Lockout` allows 5 guesses in 15 minutes.
+pub const WORDS: usize = 5;
 /// The only verification method this build accepts (locked in OVERWRITE_SETTINGS).
 pub const PERMANENT_ONLY: &str = "use-permanent-password";
 /// Login error if the permanent-only lock is ever gone.
@@ -112,10 +114,24 @@ pub const SECURITY_OPTIONS: &[&str] = &[
     base::trust::NEW_ALWAYS_ASK_OPTION,
 ];
 
+fn words() -> Vec<&'static str> {
+    WORD_LIST.lines().map(str::trim).filter(|w| !w.is_empty() && !w.starts_with('#')).collect()
+}
+
 pub fn generate_with<R: Rng>(rng: &mut R) -> String {
-    (0..LEN)
-        .map(|_| ALPHABET[rng.gen_range(0..ALPHABET.len())] as char)
-        .collect()
+    let list = words();
+    let picked: Vec<&str> = (0..WORDS).map(|_| list[rng.gen_range(0..list.len())]).collect();
+    format!("{}-{}", picked.join("-"), rng.gen_range(10..100))
+}
+
+/// The generator's shape, whole: `WORDS` words from the list, then a number from 10 to 99.
+fn is_generated_shape(password: &str) -> bool {
+    let parts: Vec<&str> = password.split('-').collect();
+    let list = words();
+    parts.len() == WORDS + 1
+        && parts[..WORDS].iter().all(|w| list.contains(w))
+        && parts[WORDS].len() == 2
+        && parts[WORDS].parse::<u8>().map_or(false, |n| (10..100).contains(&n))
 }
 
 pub fn generate() -> String {
@@ -268,7 +284,8 @@ pub fn set_typed(password: String) -> String {
     if let Some(problem) = typed_password_problem(&password, &Config::get_id()) {
         return problem.to_owned();
     }
-    if crate::ui_interface::set_permanent_password_with_result(password) {
+    if crate::ui_interface::set_permanent_password_with_result(password.clone()) {
+        base::shown_password::save(&password);
         String::new()
     } else {
         SET_FAILED.to_owned()
@@ -315,8 +332,7 @@ fn pin_option(incoming: &mut HashMap<String, String>, current: &HashMap<String, 
 pub fn generated_write_allowed(password: &str, remote_sessions: usize, change_disabled: bool) -> bool {
     !change_disabled
         && config_write_allowed(GENERATED_CONFIG, remote_sessions)
-        && password.len() == LEN
-        && password.bytes().all(|b| ALPHABET.contains(&b))
+        && is_generated_shape(password)
 }
 
 /// Daemon side of `GENERATED_CONFIG`: the password and its marker, together.
@@ -345,11 +361,51 @@ pub fn authed_sessions() -> usize {
     crate::server::AUTHED_CONNS.lock().unwrap().len()
 }
 
+/// IPC `Data::Config` name (read only): how many sessions are open on this computer right now.
+pub const SESSIONS_CONFIG: &str = "boring-open-sessions";
+/// What [`shown`] answers when it can't give the password (kit/this_computer.dart says it in words).
+pub const SHOWN_OK: &str = "ok:";
+pub const SHOWN_SESSION: &str = "session";
+pub const SHOWN_NONE: &str = "none";
+
+/// 1.9.2, Home's eye: "ok:<password>", or why not. `sessions` is the daemon's own count; no answer
+/// counts as a session, so it never shows on a guess. The saved copy must still be the password the
+/// daemon holds the hash of, so one changed some other way is never shown as the real one.
+fn shown_with(
+    sessions: Option<usize>,
+    saved: impl FnOnce() -> Option<String>,
+    is_current: impl FnOnce(&str) -> bool,
+) -> String {
+    if sessions != Some(0) {
+        return SHOWN_SESSION.to_owned();
+    }
+    match saved() {
+        Some(pw) if is_current(&pw) => format!("{SHOWN_OK}{pw}"),
+        _ => SHOWN_NONE.to_owned(),
+    }
+}
+
+/// The bridge's read for Home's eye. Never logged.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn shown() -> String {
+    let sessions = crate::ipc::get_config(SESSIONS_CONFIG).ok().flatten().and_then(|n| n.trim().parse().ok());
+    shown_with(sessions, base::shown_password::load, |pw| {
+        if let Err(e) = crate::ipc::sync_permanent_password_storage_from_daemon() {
+            log::warn!("permanent password storage sync before showing: {e}");
+            return false;
+        }
+        let (storage, salt) = Config::get_local_permanent_password_storage_and_salt();
+        hbb_common::config::decode_permanent_password_h1_from_storage(&storage)
+            == Some(hbb_common::config::compute_permanent_password_h1(pw, &salt))
+    })
+}
+
 /// Generate, hand to the daemon, and return the password once for the UI to show.
 /// Empty if the daemon refused it. The password is never logged.
 pub fn generate_and_set() -> String {
     let pw = generate();
     if send_generated(pw.clone()) {
+        base::shown_password::save(&pw);
         pw
     } else {
         log::warn!("generated permanent password refused by the daemon");
@@ -399,14 +455,46 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn generated_password_is_long_and_unambiguous() {
+    fn generated_password_is_words_and_a_number() {
         for _ in 0..200 {
             let pw = generate();
-            assert_eq!(pw.chars().count(), LEN);
-            assert!(LEN >= 16);
-            assert!(pw.bytes().all(|b| ALPHABET.contains(&b)), "{pw}");
-            assert!(!pw.contains(['0', 'O', '1', 'l', 'I']), "{pw}");
+            assert!(is_generated_shape(&pw), "{pw}");
+            assert!(pw.len() >= 16, "{pw}");
+            // It would pass as a typed one too, so typing it back in Settings works.
+            assert_eq!(typed_password_problem(&pw, "296314610"), None, "{pw}");
         }
+    }
+
+    #[test]
+    fn only_the_generators_shape_counts_as_generated() {
+        let w = words();
+        let five = w[..WORDS].join("-");
+        assert!(is_generated_shape(&format!("{five}-42")));
+        for no in [format!("{five}-9"), format!("{five}-100"), format!("{five}-+9"), five.clone(), format!("{five}-42-"),
+            format!("{}-42", w[..WORDS - 1].join("-")), format!("{five}-42").to_uppercase(), String::new()] {
+            assert!(!is_generated_shape(&no), "{no}");
+        }
+    }
+
+    #[test]
+    fn the_word_list_is_long_plain_and_has_no_doubles() {
+        let list = words();
+        let set: HashSet<&&str> = list.iter().collect();
+        assert_eq!(set.len(), list.len());
+        assert!(list.iter().all(|w| (3..=8).contains(&w.len()) && w.bytes().all(|b| b.is_ascii_lowercase())));
+        // Strength: at least 60 bits for the whole password.
+        let bits = WORDS as f64 * (list.len() as f64).log2() + 90f64.log2();
+        assert!(bits >= 60.0, "{bits}");
+    }
+
+    #[test]
+    fn the_eye_shows_only_the_current_password_and_never_during_a_session() {
+        let saved = || Some("Edit4Bay".to_owned());
+        assert_eq!(shown_with(Some(0), saved, |_| true), "ok:Edit4Bay");
+        assert_eq!(shown_with(Some(1), saved, |_| true), SHOWN_SESSION);
+        assert_eq!(shown_with(None, saved, |_| true), SHOWN_SESSION);
+        assert_eq!(shown_with(Some(0), saved, |_| false), SHOWN_NONE);
+        assert_eq!(shown_with(Some(0), || None, |_| true), SHOWN_NONE);
     }
 
     #[test]
@@ -416,16 +504,13 @@ mod tests {
     }
 
     #[test]
-    fn every_symbol_can_appear() {
+    fn every_word_can_appear() {
         let mut rng = StdRng::seed_from_u64(5);
-        let seen: HashSet<u8> = (0..500).flat_map(|_| generate_with(&mut rng).into_bytes()).collect();
-        assert_eq!(seen.len(), ALPHABET.len());
-    }
-
-    #[test]
-    fn alphabet_has_no_duplicates() {
-        let set: HashSet<&u8> = ALPHABET.iter().collect();
-        assert_eq!(set.len(), ALPHABET.len());
+        let mut seen = HashSet::new();
+        for _ in 0..10_000 {
+            seen.extend(generate_with(&mut rng).split('-').take(WORDS).map(str::to_owned));
+        }
+        assert_eq!(seen.len(), words().len());
     }
 
     #[test]
@@ -644,7 +729,7 @@ mod tests {
         assert!(!generated_write_allowed(&pw, 1, false), "remote session open");
         assert!(!generated_write_allowed(&pw, 0, true), "changes disabled");
         assert!(!generated_write_allowed("hunter2", 0, false));
-        assert!(!generated_write_allowed("ABCDEFGHJKLMNPQRSTU0", 0, false), "0 is not in the alphabet");
+        assert!(!generated_write_allowed("ABCDEFGHJKLMNPQRSTU0", 0, false), "the old shape, before 1.9.2");
         assert!(!generated_write_allowed(&format!("{pw}A"), 0, false));
     }
 

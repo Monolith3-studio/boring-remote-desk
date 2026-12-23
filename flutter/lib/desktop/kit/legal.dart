@@ -60,7 +60,7 @@ class LegalDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     const gap = SizedBox(height: Kit.s3);
     return _sheet(460, [
-      const Text(LegalWords.title, style: TextStyle(color: Kit.paper, fontSize: 20, fontWeight: FontWeight.w800)),
+      Text(LegalWords.title, style: TextStyle(color: Kit.paper, fontSize: 20, fontWeight: FontWeight.w800)),
       const SizedBox(height: Kit.s4),
       Flexible(
           child: SingleChildScrollView(
@@ -114,7 +114,7 @@ class _LicenseTextDialogState extends State<LicenseTextDialog> {
                     ? const Center(child: CircularProgressIndicator())
                     : SingleChildScrollView(
                         child: SelectableText(snap.hasError ? LegalWords.licenseFailed : snap.data ?? '',
-                            style: const TextStyle(color: Kit.paper, fontSize: 13))))),
+                            style: TextStyle(color: Kit.paper, fontSize: 13))))),
         const SizedBox(height: Kit.s4),
         Align(
             alignment: Alignment.centerRight,

@@ -250,19 +250,20 @@ class AccessWords {
   static String get ready => 'Ready. Your other computers can connect.';
   static String notReady(String row) => 'Not ready: $row';
   static const fix = 'Fix';
+  static const switches = [screen, control, input];
   static const screen = 'Screen Recording';
   static const screenWhy = 'So people who connect can see this screen.';
   static const control = 'Accessibility';
   static const controlWhy = 'So people who connect can use the mouse and keyboard.';
   static const input = 'Input Monitoring';
-  static String get inputWhy => 'So keyboard shortcuts reach this ${KitWords.one}.';
-  static String get on => 'Let your other computers in';
+  static String get inputWhy => 'So people who connect can use keyboard shortcuts.';
+  static String get on => 'Let other computers connect';
   static const onWhy = 'The switch above.';
-  static const running = 'Boring Remote running in the background';
-  static String get runningWhy => 'So your other computers can get in with this window closed.';
-  static const listening = 'Open for connections';
+  static const running = 'Boring Remote is on';
+  static String get runningWhy => 'So your other computers can connect with this window closed.';
+  static const listening = 'Other computers can find this one';
   static String get listeningWhy => 'So your other computers on this network can reach this one.';
-  static String get reach => 'Let computers on this network reach Boring Remote';
+  static String get reach => 'Let computers on this network connect';
   static const reachWhy = 'Windows asks once. Click “Yes”.';
   // v1.7 t31: Setup and Access, the way out when a switch is on and macOS still says no.
   static const stuckTitle = 'Switch is on but still not working?';
@@ -416,7 +417,7 @@ class _AccessSectionState extends State<AccessSection> with WidgetsBindingObserv
           ListTile(
             contentPadding: EdgeInsets.zero,
             dense: true,
-            leading: r[i] ? const Icon(Icons.check_circle, color: Kit.ok) : const Icon(Icons.circle_outlined, color: Kit.muted),
+            leading: r[i] ? Icon(Icons.check_circle, color: Kit.ok) : Icon(Icons.circle_outlined, color: Kit.muted),
             title: Text(checks[i].label),
             subtitle: Text(checks[i].why, style: t.bodySmall),
             trailing: r[i] ? null : OutlinedButton(onPressed: () => fix(checks[i]), child: const Text(AccessWords.fix)),
@@ -449,8 +450,10 @@ class _AccessSummaryState extends State<AccessSummary> with WidgetsBindingObserv
   @override
   Widget build(BuildContext context) {
     final r = ok;
-    if (r == null || firstMissing(r) == null) return const SizedBox.shrink();
-    return Padding(padding: const EdgeInsets.symmetric(vertical: Kit.s2), child: _summary(context, checks, r, fix));
+    final missing = r == null ? null : firstMissing(r);
+    // Turned off: Home's own notice above says so, with its button (ServiceDownNotice).
+    if (missing == null || checks[missing].label == AccessWords.on) return const SizedBox.shrink();
+    return Padding(padding: const EdgeInsets.symmetric(vertical: Kit.s2), child: _summary(context, checks, r!, fix));
   }
 }
 
@@ -461,7 +464,14 @@ class AccessStatus extends StatefulWidget {
 
   /// Offered while something is missing (v1.7 t31); null hides it (Windows).
   final Future<bool> Function()? clearSwitches;
-  const AccessStatus({super.key, required this.checks, this.pollEvery = const Duration(seconds: 2), this.clearSwitches});
+  /// Nothing while all is well: Setup's last screen has this computer's card, which says Ready itself.
+  final bool onlyMissing;
+  const AccessStatus(
+      {super.key,
+      required this.checks,
+      this.pollEvery = const Duration(seconds: 2),
+      this.clearSwitches,
+      this.onlyMissing = false});
 
   @override
   State<AccessStatus> createState() => _AccessStatusState();
@@ -476,14 +486,17 @@ class _AccessStatusState extends State<AccessStatus> with WidgetsBindingObserver
   @override
   Widget build(BuildContext context) {
     final r = ok;
-    if (r == null) return const SizedBox(height: 40);
+    if (r == null) return SizedBox(height: widget.onlyMissing ? 0 : 40);
+    if (widget.onlyMissing && firstMissing(r) == null) return const SizedBox.shrink();
     final stuck = widget.clearSwitches;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       _summary(context, checks, r, fix),
-      if (stuck != null && firstMissing(r) != null) ...[
+      // Only when it's one of the Mac's switches that's missing: clearing them fixes nothing else.
+      if (stuck != null && firstMissing(r) != null && AccessWords.switches.contains(checks[firstMissing(r)!].label)) ...[
         const SizedBox(height: Kit.s3),
         SwitchesStuck(clear: stuck, onCleared: read),
       ],
+      if (widget.onlyMissing) const SizedBox(height: Kit.s4),
     ]);
   }
 }

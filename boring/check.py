@@ -28,6 +28,7 @@ import base64
 import codecs
 import hashlib
 import json
+import math
 import pathlib
 import plistlib
 import re
@@ -233,15 +234,39 @@ PROTOCOL_HASHES = pathlib.Path(__file__).resolve().parent / "protocol.sha256"
 # renumbering or retyping them there (onto a number upstream may use) fails until this changes
 # too, on purpose: it is a protocol change for trusted Controllers (boring/REBASE.md).
 OUR_PROTO_FIELDS = ("  bytes boring_controller_pk = 1000;\n", "  bytes boring_login_sig = 1001;\n")
+# 1.9.0 (ADR 0006): Headless access's LoginRequest field and run-command messages
+# (rebrand.HEADLESS_PROTO), pinned the same way and for the same reason: an older Target ignores
+# them, and changing a number is a protocol change between Controller and Target.
+HEADLESS_PROTO_LINES = (
+    "bool boring_headless = 1002;",
+    "HeadlessRun boring_headless_run = 1000;", "HeadlessInput boring_headless_input = 1001;",
+    "HeadlessOutput boring_headless_output = 1002;", "HeadlessExit boring_headless_exit = 1003;",
+    "message HeadlessRun {", "repeated string argv = 1;", "uint32 timeout_secs = 2;", "bool stdin = 3;",
+    "message HeadlessInput {", "bytes data = 1;", "bool eof = 2;",
+    "message HeadlessOutput {", "bool stderr = 1;", "bytes data = 2;",
+    "message HeadlessExit {", "int32 code = 1;", "bool timed_out = 2;", "string refused = 3;",
+)
+
+
+def headless_proto_lines():
+    """The field and message lines rebrand.HEADLESS_PROTO adds, comments and indentation dropped."""
+    lines = []
+    for _, old, new, _ in rebrand.HEADLESS_PROTO:
+        for l in new.splitlines(keepends=True):
+            code = l.split("//", 1)[0].strip()
+            if code and code != "}" and l not in old:
+                lines.append(code)
+    return tuple(lines)
 
 
 def protocol_matches(root):
-    """(ok, why): the tree's .proto files are exactly those in protocol.sha256, plus our one addition.
+    """(ok, why): the tree's .proto files are exactly those in protocol.sha256, plus our additions.
 
     The hashes are upstream's at our base, taken with LF endings so a CRLF checkout matches; a
     rebase that changes a proto updates them (boring/REBASE.md). Our only change is
-    rebrand.PROTO_PATCH (two LoginRequest fields, ticket 06): it has to be there exactly once,
-    and with it undone the file has to hash to upstream's, so nothing else in it moved."""
+    rebrand.PROTO_PATCH (two LoginRequest fields, ticket 06) and rebrand.HEADLESS_PROTO (1.9.0):
+    each has to be there exactly once, and with them undone the file has to hash to upstream's, so
+    nothing else in it moved."""
     want = dict(reversed(l.split(maxsplit=1)) for l in PROTOCOL_HASHES.read_text().splitlines() if l.strip())
     rel_ours, old, new, _ = rebrand.PROTO_PATCH
     have, why = {}, []
@@ -249,6 +274,9 @@ def protocol_matches(root):
                    if l.strip() and not l.lstrip().startswith(("//", "}")) and l not in old)
     if fields != OUR_PROTO_FIELDS or old != "  string avatar = 17;\n}\n":
         why.append(f"our LoginRequest fields aren't the pinned ones: {fields}")
+    if headless_proto_lines() != HEADLESS_PROTO_LINES:
+        why.append(f"headless access messages aren't the pinned ones: {headless_proto_lines()}")
+    ours = [rebrand.PROTO_PATCH, *rebrand.HEADLESS_PROTO]
     for p in root.rglob("*.proto"):
         rel = p.relative_to(root).as_posix()
         if not p.is_file() or rel.startswith(("target/", ".git/")):
@@ -256,9 +284,11 @@ def protocol_matches(root):
         data = p.read_bytes().replace(b"\r\n", b"\n")
         if rel == rel_ours:
             text = data.decode("utf-8")
-            if text.count(new) != 1:
-                why.append(f"{rel}: our LoginRequest fields missing or changed")
-            data = text.replace(new, old, 1).encode("utf-8")
+            for _, o, n, what in reversed(ours):  # each patch's anchor is the text before it
+                if text.count(n) != 1:
+                    why.append(f"{rel}: {what}: missing or changed")
+                text = text.replace(n, o, 1)
+            data = text.encode("utf-8")
         have[rel] = hashlib.sha256(data).hexdigest()
     bad = sorted(f for f in want.keys() | have.keys() if want.get(f) != have.get(f))
     return not bad and not why, ", ".join(why + bad)
@@ -804,6 +834,12 @@ def simple_settings_checks(c):
                "label: 'All settings',", "child: const Text('Back to Settings'),"]
     missing = [n for n in needles if n not in settings]
     c.fact("Mac Settings is one simple page with Advanced behind it", not missing, "; ".join(missing))
+    # The header row is the 200px tab column: title + Back to Settings overflowed it by ~54px, so
+    # the button was cut off under the page ("Back to Sett"). It sits on its own row under it.
+    header = settings.split("  Widget _header(BuildContext context) {", 1)[-1].split("  Widget _listView(", 1)[0]
+    column = settings.split("                _header(context),\n", 1)[-1].split("_listView(tabs:", 1)[0]
+    c.fact("All settings: Back to Settings has its own row, not squeezed into the header",
+           "Back to Settings" not in header and "child: const Text('Back to Settings')," in column)
 
 
 SETUP_DART = "flutter/lib/desktop/kit/setup.dart"
@@ -816,6 +852,9 @@ def setup_checks(c):
     hooks = [
         (home, "if ((isMacOS || isWindows) && _boringSetup) {"),
         (home, "_boringSetup = setupNeeded(bind.mainGetLocalOption(key: kSetupDoneOption));"),
+        # 1.9.3: finishing Setup writes the versioned value, so an update re-opens Setup once for its new steps.
+        (home, "await bind.mainSetLocalOption(key: kSetupDoneOption, value: kSetupDoneValue);"),
+        (kit, "const kSetupDoneValue = '1.9.3';"),
         (home, "SetupFlow("),
         (home, f"const nameKey = '{rebrand.BORING_MAC_NAME_OPTION}';"),
         (home, "onName: (n) => bind.mainSetOption(key: nameKey, value: n),"),
@@ -826,9 +865,18 @@ def setup_checks(c):
         (kit, "UnattendedPasswordPanel("),
         (kit, "?Privacy_ListenEvent'"),  # t21: the third switch
         (home, "canMonitorInput: () => bind.mainIsCanInputMonitoring(prompt: false),"),
-        (home, "welcome: setupNeeded(bind.mainGetLocalOption(key: kSetupDoneOption)),"),
+        (home, "thisComputer: () => boringThisComputer(showHelp: false),"),  # 1.9.2
         (home, "readyChecks: boringAccessChecks(),"),
         (kit, "const kSetupDownloadUrl = "),
+        # 1.9.2: the background service is a step of its own, before the switches and the password.
+        (kit, "enum SetupStep { name, scope, service, reach, screen, control, input, headless, fullDisk, remoteLogin, password, license }"),
+        (home, "onFullAccess: (on) => bind.mainSetLocalOption(key: kSetupFullOption, value: on ? 'Y' : 'N'),"),
+        (home, "turnOnHeadless: () => bind.mainSetOption(key: kOptionEnableHeadless, value: 'Y'),"),
+        (home, "fullDiskAccess: isMacOS ? fullDiskAccessGranted : null,"),
+        # 1.9.3: Remote Login (SSH), Mac only, skippable; checks off when port 22 answers.
+        (kit, "const kRemoteLoginPane = 'x-apple.systempreferences:com.apple.Sharing-Settings.extension?Services_RemoteLogin';"),
+        (home, "remoteLoginOn: isMacOS ? macRemoteLoginOn : null,"),
+        (kit, "if ([AccessWords.on, AccessWords.running, AccessWords.listening].contains(c.label)) c"),
     ]
     missing = [n for text, n in hooks if n not in text]
     c.fact("Setup wired: first launch, Settings, this Mac's name, System Settings panes (v1.7 t06)",
@@ -1370,7 +1418,7 @@ def fastest_lan_checks(c):
     if "(t.lan != at && t.tailscale != at)" not in (fn_body(link, "pub fn pin_ok(") or "") or "t.addrs" in (fn_body(link, "pub fn pin_ok(") or ""):
         why.append("a listed address became a pin: a spoofed pong could lock a Target out")
     badge = c.read("flutter/lib/desktop/kit/session_toolbar.dart")
-    for word in ("'Local · wired'", "'Local · Wi-Fi'", "'LocalWired' => LinkState.localWired,", "'LocalWiFi' => LinkState.localWiFi,"):
+    for word in ("'Same network · wired'", "'Same network · Wi-Fi'", "'LocalWired' => LinkState.localWired,", "'LocalWiFi' => LinkState.localWiFi,"):
         if word not in badge:
             why.append(f"badge: {word}")
     c.fact(FASTEST_LAN, not why, "; ".join(why))
@@ -1391,10 +1439,11 @@ def target_word_checks(c):
             for m in [OTHER_END_MAC.search(line)] if m]
     home_kit, home, link = c.read("flutter/lib/desktop/kit/mac_home.dart"), c.read(rebrand.HOME), c.read(DIRECT_LINK)
     why = [f"Mac about the other end: {h}" for h in hits[:8]]
-    for need in ("'Connect to a computer'", '"Type a computer\'s name or Machine ID"', "Text('Computers',",
-                 "To reach this $one from another network", "pick this $one by name"):
+    for need in ("'Connect to a computer'", "'Name or Machine ID, like 123 456 789'", "Text('On this network', style: group)"):
         if need not in home_kit:
             why.append(f"Home lost {need}")
+    if "To reach this $one from another network" not in c.read("flutter/lib/desktop/kit/tailscale.dart"):
+        why.append("the Tailscale steps lost this machine's own word")
     if "'Unnamed Mac'" in home or "KitWords.unnamed" not in home:
         why.append("an unnamed recent says Mac")
     if "{Mac" in c.read("flutter/lib/desktop/kit/kit_look.dart"):
@@ -1430,14 +1479,20 @@ def transfer_checks(c):
     home_kit = c.read("flutter/lib/desktop/kit/mac_home.dart")
     method = fn_body(c.read(rebrand.HOME), "  Widget buildBoringHome(BuildContext context) {") or ""
     why = []
-    if "onTransferFiles: (t) => connect(context, t, isFileTransfer: true)," not in method:
+    if "onTransferFiles: (t) => _boringConnect(context, t, files: true)," not in method \
+            or "connect(context, t, isFileTransfer: files);" not in home_page_text(c):
         why.append("buildBoringHome does not open File Transfer alone")
-    if "onConnect: (t) => connect(context, t)," not in method:
+    if "onConnect: (t) => _boringConnect(context, t)," not in method:
         why.append("a row no longer means control")
     if "transferFiles = 'Transfer files'" not in home_kit:
         why.append("the button lost its words")
     # One for each of On this network and Used before, one for the Address box, with the typed target.
-    if home_kit.count("trailing: _transferButton(") != 2 or "_transferButton(() => _typedTarget(" not in home_kit:
+    # 1.9.2: _actions pairs it with Connect, which dials the same target.
+    if home_kit.count("trailing: _actions(") != 2 or "_actions(() => _typedTarget(" not in home_kit \
+            or ": _transferButton(target, key: transferKey);" not in home_kit \
+            or "tooltip: MacHome.transferFiles,\n            icon: Icon(Icons.drive_file_move_outline, color: Kit.muted),\n" \
+               "            onPressed: () => open(target()))" not in home_kit \
+            or "void go() => widget.onConnect(target());" not in home_kit:
         why.append("a list or the Address box has no Transfer files")
     c.fact(TRANSFER_HOME, not why, "; ".join(why))
 
@@ -1648,20 +1703,21 @@ def tailnet_dart():
 
 
 def home_checks(c):
-    """v1.7 review: Home, Settings and copy. 1.8 (ADR 0005 hosted): outside the building is this
-    computer's Machine ID first, from the service, with its Tailscale address as the backup path."""
+    """v1.7 review: Home, Settings and copy. 1.9.2: Home's card gives this computer's Machine ID, from the
+    service; its Tailscale address, the backup way in, is in Settings (ADR 0005 hosted, 0004)."""
     home = fn_body(c.read(rebrand.HOME), "  Widget buildBoringHome(BuildContext context) {") or ""
     kit = c.read("flutter/lib/desktop/kit/tailscale.dart")
-    sheet = c.read("flutter/lib/desktop/kit/mac_home.dart")
+    settings = fn_body(c.read(rebrand.SETTINGS), "  Widget buildBoringSettings(BuildContext context) {") or ""
     why = []
-    if "MacHome(" not in home or "tailscaleAddress: thisTailscaleAddress," not in home:
-        why.append("buildBoringHome does not hand MacHome this computer's Tailscale address")
-    if "machineId: () => bind.mainGetMyId()," not in home or "serverId" in home:
-        why.append("the Machine ID isn't the service's own")
-    if not 0 <= sheet.find("..._machineId(t, one),") < sheet.find("if (snap.connectionState != ConnectionState.done)"):
-        why.append("the sheet doesn't lead with the Machine ID")
+    if "MacHome(" not in home or "child: boringThisComputer(onSetPassword:" not in home or "serverId" in home:
+        why.append("Home doesn't open with this computer's card")
+    if "showTailscaleSheet(this.context)" not in settings or "address = thisTailscaleAddress}" not in kit:
+        why.append("Settings doesn't open the Tailscale steps with this computer's own address")
+    card = fn_body(c.read(rebrand.HOME), "Widget boringThisComputer({VoidCallback? onSetPassword, bool showHelp = true}) {") or ""
+    if "machineId: () => bind.mainGetMyId()," not in card:  # 1.9.2
+        why.append("Home's card: the Machine ID isn't the service's own")
     why += [f"tailscale.dart range is not rebrand.TAILNET: {e}" for e in tailnet_dart() if e not in kit]
-    c.fact("Home's outside-the-building sheet gives this computer's Machine ID, then its Tailscale address (ADR 0005)",
+    c.fact("Home's card gives this computer's Machine ID; Settings gives its Tailscale address (ADR 0005, 1.9.2)",
            not why, "; ".join(why))
 
     # Ticket 05 follow-up: the Quality pick names High Efficiency while it is on, and a hand pick
@@ -1698,7 +1754,7 @@ def home_checks(c):
 
     # Ticket 12 follow-ups: Windows Setup names the computer by its Windows name (scutil is Mac only),
     # and the reach check counts the installer's rule only when it is for this exe.
-    page = fn_body(c.read(rebrand.HOME), "Widget boringSetupPage({required VoidCallback onDone, bool passwordOnly = false}) {") or ""
+    page = fn_body(c.read(rebrand.HOME), "Widget boringSetupPage({required VoidCallback onDone}) {") or ""
     named = "            : isWindows // v1.7 review: Windows' own computer name; scutil is Mac only\n" \
             "                ? Future.value(windowsComputerName(Platform.environment, Platform.localHostname))\n" \
             "            : Process.run('scutil', ['--get', 'ComputerName'])"
@@ -1829,7 +1885,8 @@ def bundle_checks(c):
 
     tab = c.read(rebrand.LOOK_TAB_PAGE)
     c.fact("Settings opens from a gear, not the three-line menu (t17)",
-           "message: 'Settings',\n                  icon: Icons.settings_outlined," in tab and "IconFont.menu" not in tab)
+           ": SettingsButton(\n                  onTap: DesktopTabPage.onAddSetting," in tab and "IconFont.menu" not in tab
+           and "Icon(Icons.settings, size: 22" in c.read("flutter/lib/desktop/kit/this_computer.dart"))
 
     rule, fw, win = rebrand.WINDOWS_RULE, c.read("res/msi/CustomActions/FirewallRules.cpp"), c.read("src/platform/windows.rs")
     wxl = c.read(f"{MSI_DIR}/Language/Package.en-us.wxl")
@@ -1896,18 +1953,43 @@ LOOK_OFF_KIT = re.compile(r"MyTheme\.\w+|Colors\.(?!transparent\b)\w+|Color\(0x[
 LOOK_CORAL_TEXT = re.compile(r"(?:TextStyle\(" + ARGS + r"|(?:foreground|label)Color: (?:const )?)Kit\.coral\b")
 
 
+def home_page_text(c):
+    return c.read(rebrand.HOME)
+
+
+def daisy_checks(c):
+    """1.9.3: connected in, you can connect on from Home; the password card stays held, and a
+    Connect clicked from a session never uses the remembered password."""
+    home = c.read(rebrand.HOME)
+    client = c.read("src/client.rs")
+    missing = [n for text, n in [
+        (home, "if (isMacOS || isWindows) return buildBoringHome(context);"),
+        (home, "block: _boringCardBlock,"),
+        # Setup opens again after an update: held, with the way to Home outside the hold.
+        (home, "        onHome: () => setState(() => _boringSetup = false),\n"),
+        (home, "        setup: _buildBlock(child: boringSetupPage("),
+        (home, "onConnect: (t) => _boringConnect(context, t),"),
+        (home, "key: 'boring-connect-typed'"),
+        (client, "self.typed_only = !mark.is_empty() && base::trust::typed_login_due(&mark, now);"),
+        (client, "self.config.password = Default::default();"),
+        (client, "} else if !password0.is_empty() && !self.typed_only {"),
+    ] if n not in text]
+    c.fact("daisy chain: Home usable from a session, password card held, the next password typed",
+           not missing, "; ".join(missing))
+
+
 def look_checks(c):
     """v1.7 review, spec Decision 5 (nothing left in the RustDesk look): the upstream surfaces Mac
     and Windows still show wear the kit, in the rebranded tree."""
     common, gate = c.read(rebrand.DART_COMMON), rebrand.LOOK_GATE
     off = [f"{rel}: {h}" for rel in LOOK_KIT for h in LOOK_OFF_KIT.findall(strip_tests_and_comments(c.read(rel)))]
     off += [f"{rel}: coral text" for rel in LOOK_KIT if not c.read(rel) or LOOK_CORAL_TEXT.search(c.read(rel))]
-    for needle in ("final ThemeData boringKitTheme = kitLook(Kit.theme())",
+    for needle in ("ThemeData get boringKitTheme => kitLook(Kit.theme())",
                    f"{gate} ? Theme(key: key, data: boringKitTheme, child: child) : child;",
-                   f"if {gate} return ThemeMode.dark;"):
+                   "Kit.dark = dark;", "boringSetLook(mode); // boring-remote: 1.9.3"):
         if needle not in common:
             off.append(f"common.dart: no {needle[:48]}")
-    c.fact("look kit wired: Mac and Windows run the dark kit, kit look files use kit tokens, coral never text",
+    c.fact("look kit wired: Mac and Windows run the kit in the chosen look, kit look files use kit tokens, coral never text",
            not off, "; ".join(off[:10]))
 
     # Dialogs: the kit branch of msgboxContent comes before RustDesk's coloured icons.
@@ -1930,7 +2012,7 @@ def look_checks(c):
     palette = fn_body(bar, "class _ToolbarTheme {") or ""
     missing = [f"{rel}: not wrapped" for rel in rebrand.LOOK_REMOTE_PAGES
                if "remoteToolbar(BuildContext context) => boringKit(RemoteToolbar(" not in c.read(rel)]
-    missing += [n for n in ("static const Color blueColor = Kit.glass;", "static const Color redColor = Kit.coral;")
+    missing += [n for n in ("static Color get blueColor => Kit.glass;", "static const Color redColor = Kit.coral;")
                 if n not in palette]
     missing += [f"_ToolbarTheme: {h}" for h in re.findall(r"MyTheme\.(?:button|accent)\b|Colors\.(?:red|grey)\w*", palette)]
     c.fact("session toolbar and its More menus in the kit on Mac and Windows", not missing, "; ".join(missing))
@@ -1942,7 +2024,7 @@ def look_checks(c):
         (c.read(rebrand.LOOK_TAB_PAGE), "page: boringKit(\n              DesktopSettingPage("),
         (card, "return KitSection(title: translate(title)"),
         (settings, "return KitTabRow("),
-        (settings, f"if {gate} return const Offstage(); // boring-remote: the kit is always dark"),
+        (settings, f"if {gate} return const Offstage(); // boring-remote: Appearance is on the simple page (1.9.3)"),
     ] if n not in text]
     if card.find("return KitSection(") > card.find("Card(\n") >= 0:
         missing.append("_Card builds RustDesk's card before the kit section")
@@ -2102,6 +2184,9 @@ def trust_gate(conn):
     return conn[gate:reset] if ok else ""
 
 
+SHOWN_PASSWORD = "Home's eye shows only the current password, and never while a session is open (1.9.2)"
+
+
 def password_lock_checks(c, locked):
     """Ticket 05: permanent password only, refused without one, throttled, fixed during a session."""
     c.fact("one-time password off: only the permanent password is accepted",
@@ -2164,17 +2249,32 @@ def password_lock_checks(c, locked):
                      r"\s*log::warn!\([^)]*\);\s*return;\s*\}\s*let \(config, config2\) = \*configs;", ipc)
     c.fact("a remote session can't replace the whole config (Data::SyncConfig refused)", sync is not None)
 
-    alphabet = re.search(r'pub const ALPHABET: &\[u8\] = b"([^"]*)";', lock)
-    length = re.search(r"pub const LEN: usize = (\d+);", lock)
+    words = [w for w in c.read("src/password_words.txt").splitlines() if w and not w.startswith("#")]
+    count = re.search(r"pub const WORDS: usize = (\d+);", lock)
+    bits = int(count.group(1)) * math.log2(len(set(words))) + math.log2(90) if count and words else 0
     gen = fn_body(lock, "pub fn generate() -> String {") or ""
     gen_with = re.sub(r"\s+", "", fn_body(lock, "pub fn generate_with<R: Rng>(rng: &mut R) -> String {") or "")
     hooks = [("src/lib.rs", "mod password_lock;"), ("src/flutter_ffi.rs", "pub fn main_generate_permanent_password()"),
              (rebrand.HOME, "showGeneratedPasswordOnce(pass)")]
     missing = [f"{rel}: {needle}" for rel, needle in hooks if needle not in c.read(rel)]
-    c.fact("generated password: OS RNG, 16+ characters, no look-alike characters, wired to Set Password",
-           alphabet and length and int(length.group(1)) >= 16 and not set("0O1lI") & set(alphabet.group(1))
-           and "OsRng" in gen and gen_with == "(0..LEN).map(|_|ALPHABET[rng.gen_range(0..ALPHABET.len())]aschar).collect()"
-           and not missing, "; ".join(missing) or gen_with)
+    c.fact("generated password: OS RNG, words and a number worth 60+ bits, wired to Set Password",
+           bits >= 60 and len(set(words)) == len(words) and all(re.fullmatch("[a-z]{3,8}", w) for w in words)
+           and "OsRng" in gen
+           and gen_with == 'letlist=words();letpicked:Vec<&str>=(0..WORDS).map(|_|list[rng.gen_range(0..list.len())]).collect();'
+                           'format!("{}-{}",picked.join("-"),rng.gen_range(10..100))'
+           and not missing, "; ".join(missing) or f"{bits:.0f} bits, {gen_with}")
+
+    # 1.9.2: Home's eye. The daemon's session count comes first, then the saved copy against its hash.
+    show = fn_body(lock, "fn shown_with(") or lock[lock.find("fn shown_with("):]
+    read = fn_body(lock, "pub fn shown() -> String {") or ""
+    guard_at, load_at, hash_at = (show.find(s) for s in ("if sessions != Some(0) {", "match saved() {", "if is_current(&pw)"))
+    copy = c.read("libs/base/src/shown_password.rs")
+    c.fact(SHOWN_PASSWORD,
+           0 <= guard_at < load_at < hash_at and "get_config(SESSIONS_CONFIG)" in read
+           and "compute_permanent_password_h1(pw, &salt)" in read and rebrand.SESSIONS_ARM in ipc
+           and "{password}" not in copy and not re.search(r"log::\w+!\([^;]*password\b[^\" ]", copy)
+           and "mainShownPassword()" in c.read(rebrand.HOME),
+           f"order {(guard_at, load_at, hash_at)}")
 
     home = c.read(rebrand.HOME)
     dialog = fn_body(home, "void setPasswordDialog({VoidCallback? notEmptyCallback}) async {") or ""
@@ -2786,7 +2886,7 @@ def first_launch_checks(c):
            key and opt and key.group(1) in protected and arm and clear
            and -1 not in order and order == sorted(order)
            and allowed == ("!change_disabled&&config_write_allowed(GENERATED_CONFIG,remote_sessions)"
-                           "&&password.len()==LEN&&password.bytes().all(|b|ALPHABET.contains(&b))")
+                           "&&is_generated_shape(password)")
            and all(0 <= p < guard.find("if remote_sessions == 0") for p in pinned)
            and "ifsend_generated(pw.clone()){" in gen and "set_permanent_password" not in gen,
            f"protected {protected}, generated arm {arm is not None}, typed clears {clear is not None}, "
@@ -2798,11 +2898,11 @@ def first_launch_checks(c):
     make = fn_body(panel, "  Future<void> _make() async {") or ""
     save = fn_body(panel, "  Future<void> _save() async {") or ""
     why = []
-    if "_boringPasswordSetup" in home or "passwordOnly: true" in home:
+    if "_boringPasswordSetup" in home or "passwordOnly" in home:
         why.append("Home still opens Setup's password step alone (1.8.0 ticket 09)")
     if not (dart_opt and opt and dart_opt.group(1) == opt.group(1)):
         why.append("the Dart marker isn't the service's")
-    if "generatePassword: () => bind.mainGeneratePermanentPassword()," not in home or "passwordOnly: passwordOnly," not in home:
+    if "generatePassword: () => bind.mainGeneratePermanentPassword()," not in home or "generate: () async {\n            final pass = await widget.generatePassword();" not in setup:
         why.append("Setup doesn't run the generator")
     if not 0 <= make.find("final pass = await widget.generate();") < make.find("_step = _Step.shown;") \
             or "if (pass.isEmpty) {" not in make:
@@ -2839,7 +2939,7 @@ def v181_checks(c):
            and "self.send_close_reason(&mut peer, crate::client::boring_close_reason(why)).await;" in io)
 
     home = c.read(rebrand.HOME)
-    mac = c.read("flutter/lib/desktop/kit/mac_home.dart")
+    card = c.read("flutter/lib/desktop/kit/this_computer.dart")
     script = c.read("src/platform/privileges_scripts/install-update.sh")
     move = strip_tests_and_comments(c.read("libs/base/src/bundle_move.rs"))
     repair = script[script.find('if [ "${1:-}" = --repair ]; then'):]
@@ -2848,10 +2948,10 @@ def v181_checks(c):
     notices = home.find("ServiceDownNotice(isDown: boringServiceDown, start: boringStartService),")
     if not 0 <= notices < home.find("AccessSummary(checks: boringAccessChecks()),", notices):
         why.append("Home doesn't say the service is down ahead of the switches")
-    if "reachable: boringReachable," not in home or "hostedOn" in home + mac:
-        why.append("the Machine ID sheet doesn't wait for the Hosted servers to have this computer")
-    if "if (_reachable == false) {" not in mac or "machineIdOfflineWords(one)" not in mac:
-        why.append("the Machine ID shows while this computer can't be reached")
+    if "reachable: boringReachable," not in home or "hostedOn" in home + card:
+        why.append("Home's card doesn't ask whether the Hosted servers have this computer")
+    if "_reachable == null ? 'checking' : (_reachable! ? 'ready' : 'offline')" not in card:
+        why.append("Home's card says Ready while this computer can't be reached")
     steps = [repair.find(n) for n in ('lock_bundle "$APP"', "xattr -dr com.apple.quarantine", "--write-plists",
                                       "daemon_in", 'job_up "system/$SERVICE_LABEL"',
                                       "agent_out", "agent_in", 'job_up "gui/$CONSOLE_UID/$AGENT_LABEL"',
@@ -2862,8 +2962,12 @@ def v181_checks(c):
             or "pub fn main_boring_repair_service() -> bool {" not in c.read("src/flutter_ffi.rs"):
         why.append("no admin repair reachable from the app")
     c.fact("Home says when the background service is down, with one Start it button (one admin prompt: bundle "
-           "root's, quarantine off, both jobs reinstalled and checked), and shows the Machine ID only while the "
+           "root's, quarantine off, both jobs reinstalled and checked), and its card says Ready only while the "
            "Hosted servers have this computer (1.8.1)", not why, "; ".join(why))
+
+
+# 1.8.3: the tray's one uninstall_service call runs neither on macOS (1.8.2) nor on Windows.
+TRAY_UNINSTALL_GUARD = '#[cfg(not(any(target_os = "macos", target_os = "windows")))]'
 
 
 def v182_checks(c):
@@ -2872,9 +2976,10 @@ def v182_checks(c):
     tray = c.read("src/tray.rs")
     ui = c.read("src/ui_interface.rs")
     stop = ui[ui.find('if &key == "stop-service" {'):]
-    stop_mac = stop[:stop.find('#[cfg(any(target_os = "windows", target_os = "linux"))]')]
+    # 1.8.3: the next cfg after the macOS comment (Windows', or upstream's Windows-and-Linux block).
+    stop_mac = stop[:stop.find("#[cfg(", 1)]
     calls = [m.start() for m in re.finditer(r"crate::platform::uninstall_service\(", tray)]
-    guarded = all('#[cfg(not(target_os = "macos"))]' in tray[max(0, at - 120):at] for at in calls)
+    guarded = all(TRAY_UNINSTALL_GUARD in tray[max(0, at - 120):at] for at in calls)
     c.fact("on macOS the tray's Quit closes the menu bar icon only and Remote access off is the option alone: "
            "neither can delete the launchd plists (1.8.2)",
            rebrand.TRAY_QUIT in tray and rebrand.TRAY_LABEL in tray and calls and guarded
@@ -2919,6 +3024,41 @@ def v182_checks(c):
            "ones to go, start them, say launchd's reason when one stays down, and give root the user's config "
            "when it has none; Remote access left off counts as down, and Start it turns it on (1.8.2)",
            not why, "; ".join(why))
+
+
+def v183_checks(c):
+    """1.8.3 (ticket 24): nothing a person clicks on Windows deletes the BoringRemote service (the tray's
+    Quit and Remote access off), on again puts back one that's gone, and Home's Start it works there."""
+    tray = c.read("src/tray.rs")
+    ui = c.read("src/ui_interface.rs")
+    stop = ui[ui.find('if &key == "stop-service" {'):]
+    stop = stop[:stop.find('} else if &key == "audio-input" {')]
+    win = stop[stop.find('#[cfg(target_os = "windows")]'):]
+    win = win[:win.find("#[cfg(", 1)]
+    calls = [m.start() for m in re.finditer(r"crate::platform::uninstall_service\(", tray)]
+    c.fact("on Windows the tray's Quit closes the tray icon only and Remote access off is the option alone: "
+           "neither can delete the BoringRemote service, and on again reinstalls one that's gone (1.8.3)",
+           rebrand.TRAY_QUIT in tray and rebrand.TRAY_LABEL in tray and calls
+           and all(TRAY_UNINSTALL_GUARD in tray[max(0, at - 120):at] for at in calls)
+           and rebrand.STOP_WIN in stop and '#[cfg(target_os = "windows")]' in stop and "uninstall_service" not in win
+           and "crate::platform::install_service()" in win and "!crate::platform::is_self_service_running()" in win
+           and '#[cfg(any(target_os = "windows", target_os = "linux"))]' not in stop,
+           f"tray uninstall calls {len(calls)}, Windows stop-service "
+           f"{'uninstalls' if 'uninstall_service' in win else 'keeps the service' if win else 'not patched'}")
+
+    home = c.read(rebrand.HOME)
+    down = fn_body(home, "Future<bool> boringServiceDown() async {") or ""
+    start = fn_body(home, "Future<bool> boringStartService() async {") or ""
+    why = []
+    win_down = "if (isWindows) return mainGetBoolOptionSync(kOptionStopService) || !await boringWindowsServiceRunning();"
+    if not 0 <= down.find(win_down) < down.find("if (!isMacOS) return false;") \
+            or "Process.run('sc', ['query', 'BoringRemote'])" not in home:
+        why.append("Home doesn't say on Windows when Remote access is off or the service isn't running")
+    if not 0 <= start.find("await mainSetBoolOption(kOptionStopService, false);") \
+            < start.find("if (isWindows) return !await boringServiceDown();") < start.find("bind.mainBoringRepairService()"):
+        why.append("Start it on Windows doesn't turn Remote access on, or runs the Mac repair")
+    c.fact("Windows Home says when Remote access is off or the BoringRemote service isn't running, and "
+           "Start it turns Remote access on (1.8.3)", not why, "; ".join(why))
 
 
 def our_code(c):
@@ -2966,6 +3106,184 @@ def config_kept_checks(c, cfg):
            same and script_ok and not wipes,
            f"identity {org and org.group(1)}.{app and app.group(1)} / {key and key.group(1)}, "
            f"script removes {sorted(removed)}, wipes {wipes[:5]}")
+
+
+HEADLESS_RS = "src/headless.rs"
+HEADLESS_ENABLED = 'pub fn enabled() -> bool {\n    Config::get_option(OPTION_ENABLE_HEADLESS) == "Y"\n}'
+# Reads that would make an unset enable-headless count as on (upstream's enable-* rule).
+HEADLESS_DEFAULT_ON = re.compile(r"(option2bool|get_bool_option|mainGetBoolOption\w*)\(\s*[^)]*"
+                                 r"(enable-headless|OPTION_ENABLE_HEADLESS|kOptionEnableHeadless)")
+
+
+def headless_checks(c):
+    """1.9.0 (ADR 0006): Headless access is off unless switched on, and its hooks landed."""
+    cfg = c.read(rebrand.HBB)
+    rs = c.read(HEADLESS_RS)
+    preset = {k: rust_map(cfg, k).get("enable-headless") for k in ("OVERWRITE_SETTINGS", "DEFAULT_SETTINGS")}
+    hits = []
+    for base in ("src", "libs", "flutter/lib"):
+        for p in sorted((c.root / base).rglob("*")):
+            if p.suffix in (".rs", ".dart") and p.is_file():
+                text = p.read_text(encoding="utf-8", errors="replace")
+                hits += [f"{p.relative_to(c.root)}: {m.group(0)}" for m in HEADLESS_DEFAULT_ON.finditer(text)]
+    c.fact("enable-headless defaults to off (1.9.0)",
+           'pub const OPTION_ENABLE_HEADLESS: &str = "enable-headless";' in rs and HEADLESS_ENABLED in rs
+           and preset["OVERWRITE_SETTINGS"] is None and preset["DEFAULT_SETTINGS"] in (None, "N") and not hits,
+           f"preset {preset}; " + "; ".join(hits[:5]))
+    conn = c.read("src/server/connection.rs")
+    hooks = [
+        ("src/lib.rs", "mod headless;"),
+        ("src/core_main.rs", "std::process::exit(crate::headless::cli::main(&args[1..]));"),
+        ("src/client.rs", "pub boring_headless: bool,"),
+        ("src/client.rs", "lr.boring_headless = self.boring_headless;"),
+        ("src/server/connection.rs", "crate::headless::target::refusal(&self.lr)"),
+        ("src/server/connection.rs", "if crate::headless::target::Session::wants(&self.lr, &msg) {"),
+        ("src/server/connection.rs", "platform_additions.insert(crate::headless::PEER_FLAG.into(), json!(true));"),
+    ]
+    missing = [f"{rel}: {needle}" for rel, needle in hooks if needle not in c.read(rel)]
+    # Every way in (a password, Allow, switching sides) ends in send_logon_response_and_keep_alive:
+    # the refusal is there, before the session is let in, and nowhere a password hasn't been checked.
+    admit = conn.find("async fn send_logon_response_and_keep_alive(&mut self) -> bool {")
+    refuse = conn.find("crate::headless::target::refusal(&self.lr)")
+    if not (0 <= admit < refuse < conn.find("self.authorized = true;", admit) < conn.find("\n    }\n", admit)):
+        missing.append("connection.rs: the refusal is where every login is let in, before it is")
+    if conn.count("crate::headless::target::refusal(") != 1:
+        missing.append("connection.rs: a headless refusal ahead of the password")
+    c.fact("headless access hooks landed; a headless login is refused where every login is let in (1.9.0)",
+           not missing, "; ".join(missing))
+    c.fact("headless access messages are the pinned ones (1.9.0)", headless_proto_lines() == HEADLESS_PROTO_LINES,
+           str(headless_proto_lines()))
+
+
+def headless_session_checks(c):
+    """1.9.0: a headless session's commands, their stdin and its file moves go to its Session from one
+    hook, ahead of the file-transfer scope check (which would refuse a run) and of the arm that hands
+    file messages to the connection manager (which would open a window); switching Headless access
+    off ends the sessions open then, on the connection's one-second timer."""
+    conn = c.read("src/server/connection.rs")
+    hook = conn.find("if crate::headless::target::Session::wants(&self.lr, &msg) {")
+    scope = conn.find("if let Some(message) = self.authorized_scope_violation(&msg) {")
+    cm_arm = conn.find("Some(message::Union::FileAction(fa)) => {")
+    c.fact("a headless session's commands and file moves stay in the server process (1.9.0)",
+           0 <= hook < scope and hook < cm_arm
+           and "boring_headless: crate::headless::target::Session," in conn,
+           f"hook at {hook}, scope check at {scope}, file-transfer arm at {cm_arm}")
+    timer = conn.find("_ = second_timer.tick() => {")
+    off = conn.find("if conn.lr.boring_headless && !crate::headless::enabled() {")
+    c.fact("switching Headless access off ends its open sessions (1.9.0)",
+           0 <= timer < off < conn.find("_ = test_delay_timer.tick() => {", timer),
+           f"timer at {timer}, check at {off}")
+
+
+def headless_wrapper_check(c):
+    """1.9.0 ticket 10: on a Mac the window and the --server agent write ~/.local/bin/boring-remote on
+    every start, after logging is up and before the agent's arm (which never returns)."""
+    core = c.read("src/core_main.rs")
+    hook = core.find("crate::headless::wrapper::on_start(&args);")
+    c.fact("the window and the agent write the boring-remote command on every start (1.9.0)",
+           core.find("hbb_common::init_log(false, &log_name);") < hook < core.find('} else if args[0] == "--server" {')
+           and 'exec \'{quoted}\' --headless \\"$@\\"' in c.read("src/headless/wrapper.rs"),
+           f"hook at {hook}")
+    c.fact("a copy outside Applications never takes the boring-remote command from an app that's there (1.9.2)",
+           "if !installed(home, exe) && now.as_deref().and_then(runs)" in c.read("src/headless/wrapper.rs"))
+
+
+def headless_windows_wrapper_check(c):
+    """1.9.0 ticket 08: the Windows build puts boring-remote.cmd beside the exe, so the MSI installs it.
+    The MSI leaves the system PATH alone (the RUNBOOK gives the full path)."""
+    cmd = f"boring/headless/{rebrand.HEADLESS_COMMAND}.cmd"
+    build = c.read("build.py")
+    copied = build.find(f"shutil.copy2('{cmd}', flutter_build_dir_2)")
+    wxs = c.read(f"{rebrand.MSI}/Components/RustDesk.wxs")
+    c.fact("Windows: boring-remote.cmd beside the exe; the MSI leaves PATH alone (1.9.0)",
+           build.find("def build_flutter_windows(") < copied < build.find("if skip_portable_pack:")
+           and 'Name="PATH"' not in wxs and bool(c.read(cmd))
+           and f'pub const COMMAND: &str = "{rebrand.HEADLESS_COMMAND}";' in c.read(HEADLESS_RS),
+           f"copy at {copied}")
+
+
+def headless_tunnel_checks(c):
+    """1.9.0 (ADR 0006, ticket 04): a headless tunnel is checked against localhost before the password."""
+    conn = c.read("src/server/connection.rs")
+    guard = conn.find("crate::headless::target::tunnel::refusal(lr.boring_headless, &pf)")
+    c.fact("a headless tunnel reaches only the Target's localhost, checked before the password (1.9.0)",
+           0 <= guard < conn.find("self.validate_password(")
+           and "pub const LOCAL_ONLY" in c.read("src/headless/target/tunnel.rs"))
+
+
+def headless_quiet_checks(c):
+    """1.9.0 (ticket 03): a headless session returns before anything tells or starts the connection
+    manager (its window), and the Command log hooks landed: run + exit, refusals, the switch."""
+    conn = c.read("src/server/connection.rs")
+    ipc = c.read("src/ipc.rs")
+
+    def returns_first(signature, upstream_body):
+        """The headless return sits between the fn's signature and its upstream first line."""
+        at = conn.find(signature)
+        return 0 <= at < conn.find("if self.lr.boring_headless {", at) < conn.find(upstream_body, at)
+
+    c.fact("a headless session asks for no connection-manager window; a screen session still does (1.9.0)",
+           returns_first("fn try_start_cm(&mut self, peer_id: String, name: String, authorized: bool) {",
+                         "self.send_to_cm(ipc::Data::Login {")
+           and returns_first("fn try_start_cm_ipc(&mut self) {", "self.start_cm_ipc_para.take()"))
+    needles = [
+        (conn, "crate::headless::record::refused(&self.lr, &err.to_string());"),
+        (c.read("src/headless/target.rs"), "super::record::exec_ended(&controller, &run.argv, &exit,"),
+        (c.read("src/headless/files.rs"), "super::record::write(&controller, verb, &path, &result)"),
+    ]
+    missing = [n for text, n in needles if n not in text]
+    watch = "let _headless = crate::headless::record::SwitchWatch::new();"
+    options = ipc.find("Data::Options(value) => match value {")
+    sync = ipc.find("Data::SyncConfig(Some(configs)) => {")
+    if not (options < ipc.find(watch, options) < ipc.find("Config::set_options(", options)):
+        missing.append("ipc.rs: the switch watch is set before Settings' options are stored")
+    if not (sync < ipc.find(watch, sync) < ipc.find("Config::set(config);", sync)):
+        missing.append("ipc.rs: the switch watch is set before a config sync is stored")
+    c.fact("every headless session and switch change reaches the Command log (1.9.0)",
+           not missing, "; ".join(missing))
+
+
+def headless_settings_checks(c):
+    """1.9.0 ticket 07: the Headless access switch sits in Security behind its lock, reads `== 'Y'`, sets
+    the option through the normal path, and a remote screen session may flip it (spec story 2)."""
+    page = c.read(rebrand.SETTINGS)
+    safety = page[page.find("class _SafetyState"):page.find("class _Network extends")]
+    needles = ["HeadlessAccessSection(",
+               "on: bind.mainGetOptionSync(key: kOptionEnableHeadless) == 'Y',",
+               "onChanged: (on) => bind.mainSetOption(key: kOptionEnableHeadless, value: on ? 'Y' : 'N'),",
+               "locked: locked,"]
+    kit = c.read("flutter/lib/desktop/kit/headless.dart")
+    lock = c.read("src/password_lock.rs")
+    pinned = lock[lock.find("pub const SECURITY_OPTIONS"):]
+    pinned = pinned[:pinned.find("];")]
+    missing = [n for n in needles if n not in safety]
+    c.fact("Settings > Security has the Headless access switch, locked with the rest (1.9.0)",
+           not missing and "const kOptionEnableHeadless = 'enable-headless';" in kit, "; ".join(missing))
+    c.fact("a remote screen session can flip Headless access (not a pinned security option) (1.9.0)",
+           bool(pinned) and "enable-headless" not in pinned and "OPTION_ENABLE_HEADLESS" not in pinned, pinned[-200:])
+    # 1.9.1 ticket 13: the app's Full Disk Access step and ssh's (Sharing > Remote Login ⓘ), Mac only.
+    mac = ["fullDiskAccess: isMacOS ? fullDiskAccessGranted : null,",
+           "openFullDiskAccess: () => launchUrlString(kFullDiskAccessPane),",
+           "sshFullDiskAccess: isMacOS ? sshFullDiskAccessOn : null,",
+           "openSharing: () => launchUrlString(kSharingPane),"]
+    missing = [n for n in mac if n not in safety]
+    c.fact("on a Mac, Headless access shows the Full Disk Access steps for the app and for ssh (1.9.1)",
+           not missing, "; ".join(missing))
+    # 1.9.1 ticket 14: Advanced mode shows the checklist. It's a local option (the page's own config,
+    # like Setup's boring-setup-done), so a remote session's option writes never reach it.
+    advanced = ["advanced: advancedModeOn(bind.mainGetLocalOption(key: kOptionAdvancedMode),",
+                "headless: bind.mainGetOptionSync(key: kOptionEnableHeadless) == 'Y'),",
+                "onAdvancedChanged: (on) => bind.mainSetLocalOption(key: kOptionAdvancedMode, value: on ? 'Y' : 'N'),"]
+    missing = [n for n in advanced if n not in safety]
+    service = re.findall(r"main(?:Set|Get)Option(?:Sync)?\(\s*key:\s*kOptionAdvancedMode", page) + \
+        (["literal 'boring-advanced-mode'"] if "boring-advanced-mode" in page else [])
+    c.fact("Advanced mode shows the Headless checklist, a local choice a remote session can't set (1.9.1)",
+           not missing and not service, "; ".join(missing + service))
+    # The lock's block (preventMouseKeyBuilder) swallows every click; the section sits after it so
+    # Advanced mode still flips, and its Headless switch takes `locked` itself.
+    block_end = safety.find("                more(context),\n              ]),\n            ),\n")
+    c.fact("Advanced mode works under the settings lock; the Headless switch inside stays locked (1.9.1)",
+           0 <= block_end < safety.find("HeadlessAccessSection("), f"block end {block_end}")
 
 
 def run_checks(root):
@@ -3033,6 +3351,7 @@ def run_checks(root):
     first_launch_checks(c)
     v181_checks(c)
     v182_checks(c)
+    v183_checks(c)
     config_kept_checks(c, cfg)
 
     # sync, NAT test, updater
@@ -3090,7 +3409,7 @@ def run_checks(root):
         ("src/core_main.rs", '"--boring-verify-package"'),
         (rebrand.HOME, "bind.mainInstallUpdate()"),
         (rebrand.HOME, "setKey: (k) => bind.mainSetLicenseKey(key: k),"),  # ticket 15
-        (rebrand.HOME, "if (isMacOS || isWindows) return _buildBlock(child: buildBoringHome(context));"),  # v1.7 t01/t12
+        (rebrand.HOME, "if (isMacOS || isWindows) return buildBoringHome(context);"),  # v1.7 t01/t12
         (rebrand.HOME, "MacHome("), (rebrand.HOME, "Kit.theme()"),
         (rebrand.HOME, "lan: lanMacs.macs,"), (rebrand.HOME, "discover: () => bind.mainDiscover(),"),  # v1.7 t02
         ("libs/base/src/lan.rs", f'DEVICE_NAME_OPTION: &str = "{rebrand.BORING_MAC_NAME_OPTION}";'),
@@ -3173,10 +3492,19 @@ def run_checks(root):
     connect_checks(c)
     transfer_checks(c)  # v1.7 t29
     look_checks(c)  # v1.7 review: nothing left in the RustDesk look
+    daisy_checks(c)  # 1.9.3: connect on from a session
     direct_first_checks(c)
 
-    # protocol: every .proto in the tree is upstream's, byte for byte, except our two LoginRequest fields
-    c.fact("protocol files are upstream's plus our two LoginRequest fields (boring/protocol.sha256)",
+    headless_checks(c)  # 1.9.0, ADR 0006
+    headless_session_checks(c)  # 1.9.0 tickets 02, 05; review S7
+    headless_wrapper_check(c)  # 1.9.0 ticket 10
+    headless_windows_wrapper_check(c)  # 1.9.0 ticket 08
+    headless_tunnel_checks(c)  # 1.9.0, ticket 04
+    headless_quiet_checks(c)  # 1.9.0, ticket 03
+    headless_settings_checks(c)  # 1.9.0, ticket 07
+
+    # protocol: every .proto in the tree is upstream's, byte for byte, except our pinned additions
+    c.fact("protocol files are upstream's plus our LoginRequest fields and headless messages (boring/protocol.sha256)",
            *protocol_matches(c.root))
 
     print(f"rebrand check: {c.passed} passed, {c.failed} failed")

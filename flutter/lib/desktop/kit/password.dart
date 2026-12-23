@@ -12,39 +12,44 @@ const kBoringPasswordGenerated = 'boring-password-generated';
 
 /// Every word the password panel shows, in one place, for review (humanizer).
 const passwordCopy = <String, String>{
-  'choose': 'Type your own or Generate one.',
+  'choose': 'Boring Remote can make a strong one for you.',
+  'own': 'Type my own',
+  'generate.instead': 'Make one for me instead',
   'typed.label': 'Password',
   'typed.hint': 'At least 8 characters, with a letter and a number',
   'show': 'Show',
   'hide': 'Hide',
-  'save': 'Save',
-  'generate': 'Generate one',
+  'save': 'Save password',
+  'generate': 'Make a password for me',
   'change': 'Change password',
   'confirm.title': 'Replace the password?',
-  'confirm.body': 'Every computer that saved the old one will need the new one.',
-  'confirm.trusted': 'Also remove every Trusted Controller',
-  'confirm.replace': 'Replace',
+  'confirm.body': 'Your other computers will need the new one.',
+  'confirm.trusted': 'Also remove every computer from the Trusted list',
+  'confirm.trusted.why': 'Then someone here has to click Allow before each one can connect again.',
+  'confirm.replace': 'Replace password',
   'confirm.cancel': 'Cancel',
   'shown.title': 'Your new password',
-  'shown.body': "Write it down or save it in your password manager now. It won't be shown again.",
+  'shown.body': "Type this on your other computer. You can see it again on Home.",
   'copy': 'Copy',
-  'copied': 'Copied. It leaves the clipboard in a minute.',
-  'saved.button': "I've saved it",
+  'copied': 'Copied. You have a minute to paste it.',
+  'saved.button': 'Got it',
   'saved': 'Password saved.',
   'failed': "Couldn't set the password. If someone is connected to this computer, "
       'try again after they disconnect.',
 };
 
 /// The Unattended Password (1.8 ticket 05, 1.8.1 owner decision 2): type your own, or Boring Remote
-/// makes one (20 characters from the OS's random source) and shows it here once with Copy. Either
-/// way the service keeps only its salted hash, so nobody can read it back later. A typed one has to
+/// makes one (words and a number from the OS's random source) and shows it here with Copy. The service
+/// keeps only its salted hash; 1.9.2 keeps a copy for Home's eye in this person's own secure storage
+/// (src/shown_password.rs). A typed one has to
 /// pass the service's rules (8+ characters, a letter and a digit, not trivially weak, not the
 /// Machine ID); [setTyped] returns what to tell the person when it doesn't. Replacing one asks
 /// first, and can remove every Trusted Controller with it.
 /// Bridge-free: [generate] asks the service to set a new one and returns it, or '' if it said no.
 class UnattendedPasswordPanel extends StatefulWidget {
-  /// "Generate one".
+  /// "Make a password for me".
   static const makeKey = Key('password-make');
+  static const ownKey = Key('password-own');
   static const shownKey = Key('password-shown');
   static const typedKey = Key('password-typed');
   static const saveKey = Key('password-save');
@@ -90,7 +95,7 @@ enum _Step { idle, confirm, choose, shown, saved }
 class _UnattendedPasswordPanelState extends State<UnattendedPasswordPanel> {
   late _Step _step = widget.passwordSet ? _Step.idle : _Step.choose;
   String _password = '';
-  bool _removeTrusted = false, _copied = false, _busy = false, _visible = false;
+  bool _removeTrusted = false, _copied = false, _busy = false, _visible = false, _own = false;
   String? _error;
   Timer? _clear;
   final _typed = TextEditingController();
@@ -177,12 +182,42 @@ class _UnattendedPasswordPanelState extends State<UnattendedPasswordPanel> {
 
   Widget _choose(TextTheme t) {
     final w = passwordCopy;
+    // Why the service said no, right above the button that will try again.
+    final error = _error == null
+        ? const <Widget>[]
+        : [
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Icon(Icons.error_outline, size: 20, color: Kit.paper),
+              const SizedBox(width: Kit.s2),
+              Expanded(child: Text(_error!, style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w600))),
+            ]),
+            const SizedBox(height: Kit.s3),
+          ];
+    if (!_own) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(w['choose']!),
+        const SizedBox(height: Kit.s3),
+        ...error,
+        FilledButton(
+            key: UnattendedPasswordPanel.makeKey, onPressed: _busy ? null : _make, child: Text(w['generate']!)),
+        const SizedBox(height: Kit.s2),
+        TextButton(
+            key: UnattendedPasswordPanel.ownKey,
+            style: Kit.link,
+            onPressed: () => setState(() {
+                  _own = true;
+                  _error = null;
+                }),
+            child: Text(w['own']!, style: Kit.linkText)),
+      ]);
+    }
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(w['choose']!),
-      const SizedBox(height: Kit.s3),
+      Text(w['typed.label']!, style: t.titleMedium),
+      const SizedBox(height: Kit.s2),
       TextField(
         key: UnattendedPasswordPanel.typedKey,
         controller: _typed,
+        autofocus: true,
         obscureText: !_visible,
         enableSuggestions: false,
         autocorrect: false,
@@ -190,7 +225,6 @@ class _UnattendedPasswordPanelState extends State<UnattendedPasswordPanel> {
           if (!_busy) _save();
         },
         decoration: InputDecoration(
-          labelText: w['typed.label'],
           helperText: w['typed.hint'],
           suffixIcon: IconButton(
             tooltip: _visible ? w['hide'] : w['show'],
@@ -199,13 +233,16 @@ class _UnattendedPasswordPanelState extends State<UnattendedPasswordPanel> {
           ),
         ),
       ),
-      if (_error != null) ...[const SizedBox(height: Kit.s2), Text(_error!, style: t.bodyMedium)],
       const SizedBox(height: Kit.s3),
-      Wrap(spacing: Kit.s2, runSpacing: Kit.s2, children: [
-        FilledButton(key: UnattendedPasswordPanel.saveKey, onPressed: _busy ? null : _save, child: Text(w['save']!)),
-        OutlinedButton(
-            key: UnattendedPasswordPanel.makeKey, onPressed: _busy ? null : _make, child: Text(w['generate']!)),
-      ]),
+      ...error,
+      FilledButton(
+          key: UnattendedPasswordPanel.saveKey, onPressed: _busy ? null : _save, child: Text(w['save']!)),
+      const SizedBox(height: Kit.s2),
+      TextButton(
+          key: UnattendedPasswordPanel.makeKey,
+          style: Kit.link,
+          onPressed: _busy ? null : _make,
+          child: Text(w['generate.instead']!, style: Kit.linkText)),
     ]);
   }
 
@@ -253,6 +290,7 @@ class _UnattendedPasswordPanelState extends State<UnattendedPasswordPanel> {
               value: _removeTrusted,
               onChanged: (v) => setState(() => _removeTrusted = v ?? false),
               title: Text(w['confirm.trusted']!),
+              subtitle: Text(w['confirm.trusted.why']!, style: t.bodySmall),
             ),
           const SizedBox(height: Kit.s2),
           Row(children: [
@@ -266,7 +304,7 @@ class _UnattendedPasswordPanelState extends State<UnattendedPasswordPanel> {
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (_step == _Step.saved) ...[
             Row(children: [
-              const Icon(Icons.check_circle, color: Kit.ok),
+              Icon(Icons.check_circle, color: Kit.ok),
               const SizedBox(width: Kit.s2),
               Text(w['saved']!),
             ]),
