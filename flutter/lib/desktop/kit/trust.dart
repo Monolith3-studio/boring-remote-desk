@@ -33,6 +33,19 @@ String? trustEditError(String answer) {
 const kTrustNoAnswer = "Boring Remote didn't answer, so nothing was changed. Try again.";
 
 /// Local options on the Controller: the Target keys it pinned, and the tokens Targets issued it.
+/// 1.9.5: how far back Home looks for input from someone connected in (a mouse move, a click, a
+/// key) when Connect is clicked. A click from a session takes longer than 120 ms from press to
+/// release, so 1.9.4's 120 ms missed it. Wrong one way, the person at this computer types the
+/// password once; wrong the other way, a session opens the computers this one remembers.
+const kRemoteInputWindowMs = 1500;
+
+/// [lastInputMs] is the server's last remote input (MOUSE_MOVE_TIME, Unix ms; 0 = none yet).
+bool remoteInputRecent(int nowMs, num lastInputMs) {
+  if (lastInputMs <= 0) return false;
+  final age = nowMs - lastInputMs;
+  return age > -kRemoteInputWindowMs && age < kRemoteInputWindowMs;
+}
+
 const kDirectLinkKnownOption = 'boring-direct-link-known';
 const kTrustTokensOption = 'boring-trust-tokens';
 

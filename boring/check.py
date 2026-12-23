@@ -1970,6 +1970,9 @@ def daisy_checks(c):
         (home, "        setup: _buildBlock(child: boringSetupPage("),
         (home, "onConnect: (t) => _boringConnect(context, t),"),
         (home, "key: 'boring-connect-typed'"),
+        # 1.9.5: a click or a key from a session counts, not only a mouse move.
+        (home, "return remoteInputRecent(t0, await bind.mainGetMouseTime());"),
+        (c.read(rebrand.CONN), "// boring-remote 1.9.5: a click counts as input from someone connected in too"),
         (client, "self.typed_only = !mark.is_empty() && base::trust::typed_login_due(&mark, now);"),
         (client, "self.config.password = Default::default();"),
         (client, "} else if !password0.is_empty() && !self.typed_only {"),
