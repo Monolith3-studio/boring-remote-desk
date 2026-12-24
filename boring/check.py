@@ -1464,6 +1464,8 @@ def target_word_checks(c):
         why.append("Home removes a stored peer")
     if "List<MacEntry> oneEntryPerMachine(List<MacEntry> newestFirst)" not in home_kit:
         why.append("the kit lost oneEntryPerMachine")
+    if "subtitle: Text(addressLine(m.addresses)" not in home_kit:
+        why.append("a Recent row lost its addresses (1.9.5)")
     c.fact("Used before lists each machine once, newest address, nothing deleted from disk (t26)",
            not why, "; ".join(why))
 
