@@ -21,13 +21,13 @@ MacHome home({List<MacEntry> list = macs, void Function(String)? onConnect}) =>
         onConnect: onConnect ?? (_) {});
 
 void main() {
-  testWidgets('Home shows the Address box and Macs by name, never an ID',
+  testWidgets('Home shows the Address box and Macs by name, with the Machine ID in groups under it (1.9.5)',
       (tester) async {
     await tester.pumpWidget(host(home()));
     expect(find.byKey(MacHome.addressKey), findsOneWidget);
     expect(find.text('Edit Bay 2'), findsOneWidget);
     expect(find.text('Stage Left'), findsOneWidget);
-    expect(find.textContaining('123456789'), findsNothing);
+    expect(find.text('123 456 789'), findsOneWidget);
   });
 
   testWidgets('clicking a Mac connects to it', (tester) async {
@@ -149,6 +149,87 @@ void main() {
             MacEntry(name: KitWords.unnamed, target: '10.0.0.2'),
           ]),
           ['10.0.0.1', '10.0.0.2']);
+    });
+  });
+
+  // 1.9.5: every address a machine was connected to at is kept on its row, newest first.
+  group('addresses on a Recent row', () {
+    List<List<String>> addresses(List<MacEntry> list) => [for (final m in oneEntryPerMachine(list)) m.addresses];
+
+    test('a merged machine keeps each address once, newest first', () {
+      expect(
+          addresses(const [
+            MacEntry(name: 'm1-d2', target: '100.70.1.2', identity: 'pk1'),
+            MacEntry(name: 'other', target: '10.0.0.9', identity: 'pk2'),
+            MacEntry(name: 'm1-d2', target: '303012600', identity: 'pk1'),
+            MacEntry(name: 'M1-D2', target: '192.168.1.20'),
+            MacEntry(name: 'm1-d2', target: '100.70.1.2', identity: 'pk1'),
+          ]),
+          [
+            ['100.70.1.2', '303012600', '192.168.1.20'],
+            ['10.0.0.9'],
+          ]);
+    });
+
+    test('a newer row with no key takes the pinned addresses that follow', () {
+      expect(
+          addresses(const [
+            MacEntry(name: 'm1-d2', target: '10.0.0.20'),
+            MacEntry(name: 'm1-d2', target: '100.70.1.2', identity: 'pk1'),
+            MacEntry(name: 'm1-d2', target: '192.168.1.20', identity: 'pk1'),
+          ]),
+          [
+            ['10.0.0.20', '100.70.1.2', '192.168.1.20']
+          ]);
+    });
+
+    test('two machines share the name: an address that could be either goes on neither', () {
+      expect(
+          addresses(const [
+            MacEntry(name: 'iMac', target: '10.0.0.1', identity: 'pk1'),
+            MacEntry(name: 'iMac', target: '10.0.0.2', identity: 'pk2'),
+            MacEntry(name: 'iMac', target: '10.0.0.3'),
+          ]),
+          [
+            ['10.0.0.1'],
+            ['10.0.0.2']
+          ]);
+    });
+
+    test('a port is kept, a computer name is shown as it is, an ID in groups', () {
+      expect(addressLine(const ['303012600', '10.0.0.5:21118', 'm1-d2.local']),
+          '303 012 600  ·  10.0.0.5:21118  ·  m1-d2.local');
+    });
+
+    testWidgets('the row shows them, and typing an older one finds the machine', (tester) async {
+      final list = oneEntryPerMachine(const [
+        MacEntry(name: 'm1-d2', target: '100.70.1.2', identity: 'pk1'),
+        MacEntry(name: 'm1-d2', target: '303012600', identity: 'pk1'),
+        MacEntry(name: 'Stage Left', target: '10.0.0.9', identity: 'pk2'),
+      ]);
+      await tester.pumpWidget(host(home(list: list)));
+      expect(find.text('100.70.1.2  ·  303 012 600'), findsOneWidget);
+      expect(find.text('10.0.0.9'), findsOneWidget);
+      for (final typed in ['100.70', '303012', '303 012']) {
+        await tester.enterText(find.byKey(MacHome.addressKey), typed);
+        await tester.pump();
+        expect(find.text('m1-d2'), findsOneWidget, reason: typed);
+        expect(find.text('Stage Left'), findsNothing, reason: typed);
+      }
+    });
+
+    testWidgets('four addresses wrap on a narrow window, nothing overflows', (tester) async {
+      tester.view.physicalSize = const Size(420, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(host(home(list: oneEntryPerMachine(const [
+        MacEntry(name: 'a-long-machine-name.local', target: '100.127.101.102', identity: 'pk1'),
+        MacEntry(name: 'a-long-machine-name.local', target: '192.168.100.120', identity: 'pk1'),
+        MacEntry(name: 'a-long-machine-name.local', target: '303012600', identity: 'pk1'),
+        MacEntry(name: 'a-long-machine-name.local', target: 'a-long-machine-name.local', identity: 'pk1'),
+      ]))));
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining('303 012 600'), findsOneWidget);
     });
   });
 

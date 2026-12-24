@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import 'kit.dart';
 import 'lan_macs.dart';
+import 'this_computer.dart' show machineIdGroups;
 
 export 'this_computer.dart' show machineIdGroups;
 
@@ -15,8 +16,26 @@ class MacEntry {
 
   /// The Target's pinned trust key when it has one (trust.dart [identitiesFromKnown]), else ''.
   final String identity;
-  const MacEntry({required this.name, required this.target, this.identity = ''});
+
+  /// 1.9.5: the other addresses this machine was connected to at, newest first ([oneEntryPerMachine]).
+  final List<String> older;
+  const MacEntry({required this.name, required this.target, this.identity = '', this.older = const []});
+
+  /// Every address it was connected to at, newest first; the row dials the first.
+  List<String> get addresses => [target, ...older];
+
+  /// What the Address box searches: the name, or any address, a Machine ID typed in groups too.
+  bool matches(String q) {
+    final digits = q.replaceAll(RegExp(r'[\s-]'), '');
+    final at = RegExp(r'^\d+$').hasMatch(digits) ? digits : q;
+    return name.toLowerCase().contains(q) || addresses.any((a) => a.toLowerCase().contains(at));
+  }
 }
+
+/// 1.9.5: a machine's addresses on its row: a Machine ID in groups, anything else as it was dialled.
+String addressLine(List<String> addresses) => [
+      for (final a in addresses) RegExp(r'^\d+$').hasMatch(a) ? machineIdGroups(a) : a
+    ].join('  ·  ');
 
 /// boring-remote (v1.7 t26): "Used before" shows each machine once. A session's PeerConfig is saved
 /// under the address dialled, so one machine has one entry per name, Wi-Fi IP, wired IP and
@@ -24,29 +43,45 @@ class MacEntry {
 /// Same trust key = same machine; an entry with no key joins the machine of that display name; a
 /// nameless one with no key stays apart, since nothing says it is the same machine. Different keys
 /// under one name are two machines. This only narrows what Home shows: nothing leaves disk, and any
-/// older address still connects when typed.
+/// older address still connects when typed. 1.9.5: the merged addresses stay on the row that is kept,
+/// except one with no key under a name two machines share, since it could be either's.
 List<MacEntry> oneEntryPerMachine(List<MacEntry> newestFirst) {
   final kept = <MacEntry>[];
   final keys = <String>[]; // the trust key each kept row stands for, '' while it has none
+  final older = <List<String>>[]; // what each kept row was also connected to at
+  void join(int i, MacEntry e) {
+    if (e.target != kept[i].target && !older[i].contains(e.target)) older[i].add(e.target);
+  }
+
   String named(MacEntry e) => e.name.trim().toLowerCase();
   for (final e in newestFirst) {
     final sameName = e.name == KitWords.unnamed
         ? const <int>[]
         : [for (var i = 0; i < kept.length; i++) if (named(kept[i]) == named(e)) i];
     if (e.identity.isEmpty) {
+      if (sameName.length == 1) join(sameName.first, e);
       if (sameName.isNotEmpty) continue;
     } else {
-      if (keys.contains(e.identity)) continue;
+      if (keys.contains(e.identity)) {
+        join(keys.indexOf(e.identity), e);
+        continue;
+      }
       final noKey = sameName.where((i) => keys[i].isEmpty);
       if (noKey.isNotEmpty) {
-        keys[noKey.first] = e.identity; // the newer row of this name is this machine
+        final i = noKey.first; // read once: noKey is lazy and the next line changes its answer
+        keys[i] = e.identity; // the newer row of this name is this machine
+        join(i, e);
         continue;
       }
     }
     kept.add(e);
     keys.add(e.identity);
+    older.add([]);
   }
-  return kept;
+  return [
+    for (var i = 0; i < kept.length; i++)
+      MacEntry(name: kept[i].name, target: kept[i].target, identity: kept[i].identity, older: older[i])
+  ];
 }
 
 /// Mac Home (v1.7): one Address box and the Macs list. Bridge-free; the home page passes data and callbacks.
@@ -185,7 +220,7 @@ class _MacHomeState extends State<MacHome> {
   Widget build(BuildContext context) {
     final group = Theme.of(context).textTheme.titleMedium;
     final q = _address.text.trim().toLowerCase();
-    final shown = widget.macs.where((m) => m.name.toLowerCase().contains(q)).toList();
+    final shown = widget.macs.where((m) => m.matches(q)).toList();
     final here = filterLanMacs(widget.lan, q);
     final typedIp = isBareIp(q) && !widget.lan.any((m) => m.ip == q) ? q : null;
     // 1.9.2: the whole page scrolls, so a short window never cuts this computer's card off.
@@ -257,6 +292,7 @@ class _MacHomeState extends State<MacHome> {
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.desktop_mac_outlined),
               title: Text(m.name),
+              subtitle: Text(addressLine(m.addresses), style: TextStyle(color: Kit.muted)), // 1.9.5
               trailing: _actions(() => m.target),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Kit.radius)),
               hoverColor: Kit.glass,
